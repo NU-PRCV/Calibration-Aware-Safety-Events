@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Streamlit demo: calibration noise, camera bump, and event scoring on WILDTRACK.
 
-Interactive sidebar for camera, tracks, click noise, outliers, and bump.
-Three panels show the camera frame, bird's-eye ground plane, and event timeline.
+Interactive sidebar for camera, tracks, click noise, a bad click, and bump.
+Two columns compare perfect calibration (true H*) with your calibration: each
+shows the camera frame, the bird's-eye ground plane and the event scores. A
+shared timeline below compares the answer key with both.
 
 Inputs:  data/Wildtrack_dataset, configs/events*.yaml, outputs/gt_events_*.csv,
          results/tracks/ (optional predicted tracks for C1)
@@ -14,6 +16,8 @@ Example:
 
 from __future__ import annotations
 
+import base64
+import io
 import math
 import sys
 import time
@@ -84,6 +88,10 @@ PRED_TRACKS = {
 }
 TRANSFER_THRESH_PX = 3.0
 PROX_CIRCLE_R_M = 0.75
+# Display height of each bird's-eye view; it keeps its true shape and is centred.
+BIRDSEYE_HEIGHT_PX = 620
+# Display height of the camera frame (your calibration only), centred.
+CAMERA_HEIGHT_PX = 560
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +266,11 @@ def compute_scenario(
 
     clicked, outlier_index = clicked_pixels(exact_pixels, eps_px, outlier_px, seed)
     H_system = estimate_H_system(clicked, world_pts, estimator)
+    inlier_mask = None
+    if estimator == "RANSAC":
+        inlier_mask = ransac_homography_exhaustive(
+            clicked, world_pts, threshold_px=TRANSFER_THRESH_PX
+        )["inlier_mask"]
     H_project = bump_homography(K, R, t, bump_axis, bump_angle, seed)
 
     visible = annotations.loc[
@@ -336,7 +349,7 @@ def compute_scenario(
     pred_events = detect_all(est_tracks, cfg)
     scores, _matches = score_events(gt_events, pred_events, cfg)
     score_all = scores.loc[
-        scores["zone_id"] == "all", ["event_type", "precision", "recall", "f1"]
+        scores["zone_id"] == "all", ["event_type", "tp", "fp", "fn", "precision", "recall", "f1"]
     ].copy()
 
     return {
@@ -349,6 +362,7 @@ def compute_scenario(
         "exact_pixels": exact_pixels,
         "clicked_pixels": clicked,
         "outlier_index": outlier_index,
+        "inlier_mask": inlier_mask,
         "H_star_w2i": H_star_w2i,
         "cfg": cfg,
     }
@@ -394,6 +408,14 @@ def draw_camera_panel(
         )
         if scenario["outlier_index"] is not None and i == scenario["outlier_index"]:
             cv2.circle(canvas, (int(c_pt[0]), int(c_pt[1])), 12, (0, 0, 255), 2, cv2.LINE_AA)
+        mask = scenario.get("inlier_mask")
+        if mask is not None and not bool(mask[i]):
+            # Click rejected by RANSAC: cross it out.
+            x, y = int(c_pt[0]), int(c_pt[1])
+            for dx, dy in ((14, 14), (14, -14)):
+                start, end = (x - dx, y - dy), (x + dx, y + dy)
+                cv2.line(canvas, start, end, (255, 255, 255), 5, cv2.LINE_AA)
+                cv2.line(canvas, start, end, (0, 0, 255), 3, cv2.LINE_AA)
 
     # Feet for this frame.
     frame_rows = scenario["positions"].loc[scenario["positions"]["frame_idx"] == int(frame_idx)]
@@ -427,13 +449,19 @@ def draw_camera_panel(
     return cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
 
 
-def draw_birdseye(scenario: dict[str, Any], frame_idx: int, cam_id: str) -> plt.Figure:
+def draw_birdseye(
+    scenario: dict[str, Any],
+    frame_idx: int,
+    cam_id: str,
+    title: str = "Bird's-eye (current frame)",
+    limits: tuple[float, float, float, float] | None = None,
+) -> plt.Figure:
     cfg = scenario["cfg"]
     positions = scenario["positions"]
     frame_rows = positions.loc[positions["frame_idx"] == int(frame_idx)]
     t_now = float(frame_rows["time_sec"].iloc[0]) if len(frame_rows) else frame_idx / 2.0
 
-    fig, ax = plt.subplots(figsize=(5.2, 6.2))
+    fig, ax = plt.subplots(figsize=(4.4, 5.6))
     for zone in cfg["zones"]:
         poly = np.asarray(zone["polygon"], dtype=np.float64)
         color = ZONE_COLORS.get(str(zone["id"]), (0.7, 0.7, 0.7))
@@ -481,48 +509,166 @@ def draw_birdseye(scenario: dict[str, Any], frame_idx: int, cam_id: str) -> plt.
 
     cam_xy = camera_ground_xy(cam_id)
     ax.scatter([cam_xy[0]], [cam_xy[1]], c="black", marker="^", s=60, zorder=5, label="camera")
-    ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("X (m)")
     ax.set_ylabel("Y (m)")
-    ax.set_title("Bird's-eye (current frame)")
+    if title:
+        ax.set_title(title, fontsize=9)
+    ax.tick_params(labelsize=7)
+    ax.xaxis.label.set_size(8)
+    ax.yaxis.label.set_size(8)
     ax.grid(True, alpha=0.3)
-    ax.legend(loc="upper left", fontsize=7, frameon=True)
+    if limits is not None:
+        ax.set_xlim(limits[0], limits[1])
+        ax.set_ylim(limits[2], limits[3])
+    ax.set_aspect("equal", adjustable="box")
+    ax.legend(loc="upper left", fontsize=6, frameon=True)
     fig.tight_layout()
     return fig
 
 
-def draw_timeline(scenario: dict[str, Any], frame_idx: int) -> plt.Figure:
-    gt = scenario["gt_events"]
-    pred = scenario["pred_events"]
+def birdseye_limits(
+    scenarios: list[dict[str, Any]], frame_idx: int, cam_id: str
+) -> tuple[float, float, float, float]:
+    """Shared axis limits so both bird's-eye panels use the same scale."""
+    xs: list[float] = []
+    ys: list[float] = []
+    for zone in scenarios[0]["cfg"]["zones"]:
+        poly = np.asarray(zone["polygon"], dtype=np.float64)
+        xs.extend(poly[:, 0])
+        ys.extend(poly[:, 1])
+    for scenario in scenarios:
+        rows = scenario["positions"].loc[scenario["positions"]["frame_idx"] == int(frame_idx)]
+        xs.extend(rows["X_true"].to_numpy())
+        ys.extend(rows["Y_true"].to_numpy())
+        xs.extend(rows["X_est"].to_numpy())
+        ys.extend(rows["Y_est"].to_numpy())
+    cam_xy = camera_ground_xy(cam_id)
+    xs.append(float(cam_xy[0]))
+    ys.append(float(cam_xy[1]))
+    pad = 1.0
+    return min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
+
+
+def draw_timeline(
+    rows: list[tuple[str, pd.DataFrame, float]], frame_idx: int
+) -> plt.Figure:
+    """One panel per event type, one bar row per source (label, events, alpha)."""
     t_now = frame_idx / 2.0
-    fig, axes = plt.subplots(3, 1, figsize=(11, 4.8), sharex=True)
+    n_rows = len(rows)
+    fig, axes = plt.subplots(3, 1, figsize=(12, 1.0 + 0.85 * n_rows), sharex=True)
     for ax, event_type in zip(axes, ("zone", "dwell", "proximity")):
-        for _source, table, y0, alpha in (
-            ("GT", gt, 0.55, 0.85),
-            ("pred", pred, 0.15, 0.55),
-        ):
+        color = EVENT_COLORS[event_type]
+        for index, (_label, table, alpha) in enumerate(rows):
+            y0 = n_rows - 1 - index
             if table.empty:
                 continue
             subset = table.loc[table["event_type"] == event_type]
-            color = EVENT_COLORS[event_type]
-            for row in subset.itertuples(index=False):
-                ax.broken_barh(
-                    [(float(row.start_time), max(float(row.duration), 0.25))],
-                    (y0, 0.3),
-                    facecolors=color,
-                    alpha=alpha,
-                    edgecolors="none",
-                )
+            ax.broken_barh(
+                [(float(r.start_time), max(float(r.duration), 0.25)) for r in subset.itertuples()],
+                (y0 + 0.15, 0.7),
+                facecolors=color,
+                alpha=alpha,
+                edgecolors="none",
+            )
         ax.axvline(t_now, color="black", linewidth=1.2)
-        ax.set_ylim(0, 1)
-        ax.set_yticks([0.3, 0.7])
-        ax.set_yticklabels(["pred", "GT"])
+        ax.set_ylim(0, n_rows)
+        ax.set_yticks([n_rows - 1 - i + 0.5 for i in range(n_rows)])
+        ax.set_yticklabels([label for label, _table, _alpha in rows], fontsize=8)
         ax.set_ylabel(event_type)
         ax.grid(True, axis="x", alpha=0.25)
     axes[-1].set_xlabel("time (s)")
-    axes[0].set_title("Event timeline (whole clip)")
     fig.tight_layout()
     return fig
+
+
+def centered_image(png: bytes, height_px: int) -> None:
+    """Show a PNG centred at a fixed height, keeping its aspect ratio."""
+    encoded = base64.b64encode(png).decode("ascii")
+    st.markdown(
+        f'<div style="text-align:center"><img src="data:image/png;base64,{encoded}"'
+        f' style="height:{height_px}px;width:auto;max-width:100%;object-fit:contain"></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def figure_png(fig: plt.Figure) -> bytes:
+    """Render a figure to PNG so it can be shown at a fixed size."""
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110, bbox_inches="tight")
+    plt.close(fig)
+    return buffer.getvalue()
+
+
+def event_scores(scenario: dict[str, Any]) -> pd.DataFrame:
+    """Precision, recall and F1 per event type (rows Zone, Dwell, Proximity)."""
+    scores = scenario["scores"].set_index("event_type")
+    table = pd.DataFrame(
+        {
+            "Precision": scores["precision"],
+            "Recall": scores["recall"],
+            "F1": scores["f1"],
+        }
+    ).reindex(["zone", "dwell", "proximity"])
+    table.index = ["Zone", "Dwell", "Proximity"]
+    return table
+
+
+def event_counts(scenario: dict[str, Any]) -> pd.DataFrame:
+    """True, false and missed alarms per event type (rows Zone, Dwell, Proximity)."""
+    scores = scenario["scores"].set_index("event_type")
+    table = pd.DataFrame(
+        {
+            "True alarms": scores["tp"],
+            "False alarms": scores["fp"],
+            "Missed alarms": scores["fn"],
+        }
+    ).reindex(["zone", "dwell", "proximity"])
+    table.index = ["Zone", "Dwell", "Proximity"]
+    return table.astype(int)
+
+
+def answer_key_note(scenario: dict[str, Any]) -> str:
+    """Number of answer-key alarms per event type (true + missed)."""
+    counts = event_counts(scenario)
+    total = counts["True alarms"] + counts["Missed alarms"]
+    return "Answer key: " + ", ".join(f"{int(n)} {name.lower()}" for name, n in total.items())
+
+
+def show_counts(scenario: dict[str, Any], reference: dict[str, Any] | None = None) -> None:
+    """Alarm counts; red/green where they are worse/better than reference."""
+    table = event_counts(scenario)
+    styler = table.style
+    if reference is not None:
+        diff = (table - event_counts(reference)).to_numpy()
+        # More true alarms is better; more false or missed alarms is worse.
+        sign = np.array([1, -1, -1])
+        better = diff * sign
+        worse_style, better_style = "color: #d03b3b", "color: #2e9b4f"
+        colors = np.where(better < 0, worse_style, np.where(better > 0, better_style, ""))
+        styles = pd.DataFrame(colors, index=table.index, columns=table.columns)
+        styler = styler.apply(lambda _df: styles, axis=None)
+    st.dataframe(styler, use_container_width=True, height=35 * (len(table) + 1) + 3)
+
+
+def show_scores(
+    scenario: dict[str, Any], heading: str, reference: dict[str, Any] | None = None
+) -> None:
+    """One score table; cells are red/green where they are worse/better than reference."""
+    table = event_scores(scenario)
+    styler = table.style.format("{:.2f}")
+    if reference is not None:
+        diff = (table - event_scores(reference)).to_numpy()
+        worse, better = "color: #d03b3b", "color: #2e9b4f"
+        colors = np.where(diff < -0.005, worse, np.where(diff > 0.005, better, ""))
+        styles = pd.DataFrame(colors, index=table.index, columns=table.columns)
+        styler = styler.apply(lambda _df: styles, axis=None)
+    st.markdown(f"**{heading}**")
+    st.dataframe(styler, use_container_width=True, height=35 * (len(table) + 1) + 3)
+    error = scenario["mean_pos_error"]
+    note = f"Position error {error:.2f} m"
+    if reference is not None:
+        note += f" ({error - reference['mean_pos_error']:+.2f} m)"
+    st.caption(note)
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +694,16 @@ def sidebar() -> dict[str, Any]:
     eps_px = st.sidebar.slider("Click noise ε (px)", 0.0, 10.0, 0.0, 0.5)
     seed = st.sidebar.number_input("Random seed", min_value=0, max_value=10_000, value=0, step=1)
     outlier_px = st.sidebar.slider("One bad point (px)", 0.0, 50.0, 0.0, 1.0)
-    estimator = st.sidebar.selectbox("Estimator", ["DLT", "RANSAC"], index=0)
+    use_ransac = st.sidebar.toggle(
+        "Remove bad clicks (RANSAC)",
+        value=False,
+        disabled=int(n_points) == 4,
+        help="RANSAC needs more than 4 points: with 4 there is nothing to check a click against.",
+    )
+    if int(n_points) == 4:
+        st.sidebar.caption("Needs 12 points")
+        use_ransac = False
+    estimator = "RANSAC" if use_ransac else "DLT"
 
     st.sidebar.subheader("Camera bump")
     bump_axis = st.sidebar.selectbox("Axis", ["none", "pitch", "yaw", "roll"], index=0)
@@ -592,13 +747,25 @@ def sidebar() -> dict[str, Any]:
 
 def main() -> None:
     st.set_page_config(page_title="Calibration-Aware Safety Events", layout="wide")
-    st.title("Calibration-Aware Safety Events")
+    # Streamlit fades the page while it reruns after every change, which looks
+    # like a blink during the demo. Keep the old content fully visible instead.
+    st.markdown(
+        "<style>.stale-element, [data-stale='true'] "
+        "{opacity: 1 !important; transition: none !important;}</style>",
+        unsafe_allow_html=True,
+    )
+    st.markdown("### Calibration-Aware Safety Events")
     st.caption(
-        "Zones use true H*. Feet and events use the estimated homography (and optional camera bump)."
+        "Left: perfect calibration (true H*). Right: your calibration settings. "
+        "Zones are drawn with the true H* in both."
     )
 
     opts = sidebar()
-    scenario = compute_scenario(
+    # Exact clicks, no bad click, no bump: DLT reproduces H*.
+    perfect = compute_scenario(
+        opts["cam_id"], opts["track_source"], opts["n_points"], 0.0, 0, 0.0, "DLT", "none", 0.0
+    )
+    yours = compute_scenario(
         opts["cam_id"],
         opts["track_source"],
         opts["n_points"],
@@ -610,43 +777,68 @@ def main() -> None:
         opts["bump_angle"],
     )
 
-    image = cached_image(opts["cam_id"], opts["frame_idx"])
-    cam_rgb = draw_camera_panel(image, scenario, opts["frame_idx"])
-    bird = draw_birdseye(scenario, opts["frame_idx"], opts["cam_id"])
-    timeline = draw_timeline(scenario, opts["frame_idx"])
+    frame_idx = opts["frame_idx"]
+    image = cached_image(opts["cam_id"], frame_idx)
+    limits = birdseye_limits([perfect, yours], frame_idx, opts["cam_id"])
 
-    left, mid, right = st.columns([1.15, 0.85, 1.2])
-    with left:
-        st.subheader("Camera")
-        st.image(cam_rgb, use_container_width=True)
-    with mid:
-        st.subheader("Bird's-eye")
-        st.pyplot(bird, clear_figure=True)
-    with right:
-        st.subheader("Events")
-        st.pyplot(timeline, clear_figure=True)
-    plt.close(bird)
-    plt.close(timeline)
+    settings = f"{opts['n_points']} pts · ε={opts['eps_px']:g} px"
+    if opts["outlier_px"] > 0:
+        settings += f" · bad click {opts['outlier_px']:g} px"
+    if opts["estimator"] == "RANSAC":
+        settings += " · RANSAC"
+    if opts["bump_axis"] != "none" and opts["bump_angle"] > 0:
+        settings += f" · {opts['bump_axis']} {opts['bump_angle']:g}°"
 
-    st.subheader("Scores (whole clip)")
-    scores = scenario["scores"].copy()
-    scores["precision"] = scores["precision"].map(lambda x: f"{x:.3f}")
-    scores["recall"] = scores["recall"].map(lambda x: f"{x:.3f}")
-    scores["f1"] = scores["f1"].map(lambda x: f"{x:.3f}")
-    c1, c2 = st.columns([2, 1])
-    with c1:
-        st.dataframe(scores.set_index("event_type"), use_container_width=True)
-    with c2:
-        st.metric("Mean position error", f"{scenario['mean_pos_error']:.3f} m")
+    panels = (
+        (perfect, "Perfect calibration", "true H*", None),
+        (yours, "Your calibration", settings, perfect),
+    )
+    camera_tab, bird_tab, scores_tab, timeline_tab = st.tabs(
+        ["Camera", "Bird's-eye", "Scores", "Event timeline"]
+    )
+    with camera_tab:
+        # Only your calibration: with perfect calibration the estimated feet sit
+        # exactly on the true ones, so that image adds nothing.
+        st.markdown(f"**Your calibration** · {settings}")
         st.caption(
-            f"{opts['n_points']} pts · ε={opts['eps_px']:g} px · "
-            f"outlier={opts['outlier_px']:g} px · {opts['estimator']} · "
-            f"bump={opts['bump_axis']} {opts['bump_angle']:g}°"
+            "Green: true feet and exact calibration points. Red: estimated feet and your clicks."
         )
+        rgb = draw_camera_panel(image, yours, frame_idx)
+        ok, buffer = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        if ok:
+            centered_image(buffer.tobytes(), CAMERA_HEIGHT_PX)
+    with bird_tab:
+        # Side by side on the same scale.
+        for column, (scenario, heading, note, _reference) in zip(st.columns(2), panels):
+            with column:
+                st.markdown(f"**{heading}** · {note}")
+                bird = draw_birdseye(scenario, frame_idx, opts["cam_id"], title="", limits=limits)
+                # Centred in its half at a fixed height, keeping its true shape.
+                centered_image(figure_png(bird), BIRDSEYE_HEIGHT_PX)
+    with scores_tab:
+        st.caption(
+            f"Whole clip. Red: worse than perfect calibration; green: better. "
+            f"{answer_key_note(perfect)} alarms."
+        )
+        for column, (scenario, heading, _note, reference) in zip(st.columns(2), panels):
+            with column:
+                show_scores(scenario, heading, reference)
+                show_counts(scenario, reference)
+    with timeline_tab:
+        st.caption("Whole clip; the black line marks the current frame.")
+        timeline = draw_timeline(
+            [
+                ("answer key", perfect["gt_events"], 0.9),
+                ("perfect", perfect["pred_events"], 0.65),
+                ("yours", yours["pred_events"], 0.45),
+            ],
+            frame_idx,
+        )
+        st.image(figure_png(timeline), use_container_width=True)
 
     if opts["playing"]:
         time.sleep(0.15)
-        st.session_state.frame_idx = (opts["frame_idx"] + 1) % (opts["n_frames"] + 1)
+        st.session_state.frame_idx = (frame_idx + 1) % (opts["n_frames"] + 1)
         st.rerun()
 
 
