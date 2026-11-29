@@ -694,16 +694,17 @@ def sidebar() -> dict[str, Any]:
     eps_px = st.sidebar.slider("Click noise ε (px)", 0.0, 10.0, 0.0, 0.5)
     seed = st.sidebar.number_input("Random seed", min_value=0, max_value=10_000, value=0, step=1)
     outlier_px = st.sidebar.slider("One bad point (px)", 0.0, 50.0, 0.0, 1.0)
-    use_ransac = st.sidebar.toggle(
-        "Remove bad clicks (RANSAC)",
-        value=False,
+    estimator = st.sidebar.selectbox(
+        "Estimator",
+        ["DLT", "RANSAC"],
+        index=0,
         disabled=int(n_points) == 4,
-        help="RANSAC needs more than 4 points: with 4 there is nothing to check a click against.",
+        help="DLT uses every click (least squares). RANSAC finds and drops a bad click, "
+        "which needs more than 4 points: with 4 there is nothing to check a click against.",
     )
     if int(n_points) == 4:
-        st.sidebar.caption("Needs 12 points")
-        use_ransac = False
-    estimator = "RANSAC" if use_ransac else "DLT"
+        st.sidebar.caption("RANSAC needs 12 points")
+        estimator = "DLT"
 
     st.sidebar.subheader("Camera bump")
     bump_axis = st.sidebar.selectbox("Axis", ["none", "pitch", "yaw", "roll"], index=0)
