@@ -549,9 +549,7 @@ def birdseye_limits(
     return min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
 
 
-def draw_timeline(
-    rows: list[tuple[str, pd.DataFrame, float]], frame_idx: int
-) -> plt.Figure:
+def draw_timeline(rows: list[tuple[str, pd.DataFrame, float]], frame_idx: int) -> plt.Figure:
     """One panel per event type, one bar row per source (label, events, alpha)."""
     t_now = frame_idx / 2.0
     n_rows = len(rows)

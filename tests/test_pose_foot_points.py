@@ -77,8 +77,14 @@ def test_foot_pixels_uses_foot_columns_and_falls_back_on_nan() -> None:
     table = pd.DataFrame(
         [
             {"xmin": 100, "ymin": 100, "xmax": 150, "ymax": 300, "foot_u": 120, "foot_v": 285},
-            {"xmin": 200, "ymin": 100, "xmax": 260, "ymax": 320, "foot_u": np.nan,
-             "foot_v": np.nan},
+            {
+                "xmin": 200,
+                "ymin": 100,
+                "xmax": 260,
+                "ymax": 320,
+                "foot_u": np.nan,
+                "foot_v": np.nan,
+            },
         ]
     )
     np.testing.assert_allclose(foot_pixels(table), [[120.0, 285.0], [230.0, 320.0]])

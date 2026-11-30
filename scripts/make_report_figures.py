@@ -224,7 +224,10 @@ def _save_fig(fig: plt.Figure, stem: Path, created: list[str]) -> None:
     stem.parent.mkdir(parents=True, exist_ok=True)
     for suffix in (".pdf", ".png"):
         path = stem.with_suffix(suffix)
-        fig.savefig(path, dpi=DPI, bbox_inches="tight", pad_inches=0.02)
+        kwargs: dict[str, Any] = {"dpi": DPI, "bbox_inches": "tight", "pad_inches": 0.02}
+        if suffix == ".pdf":
+            kwargs["metadata"] = {"CreationDate": None}
+        fig.savefig(path, **kwargs)
         created.append(str(path.relative_to(project_root())))
         print(f"Saved {path.relative_to(project_root())}")
     plt.close(fig)
@@ -329,9 +332,7 @@ def _mean_at(frame: pd.DataFrame, mask: pd.Series, column: str) -> float:
 def _print_layouts_mean_median(layouts: pd.DataFrame) -> None:
     """Print mean and median position error at eps 5 and 10 for 4- and 12-point layouts."""
     print("\nLayouts sweep — mean vs median position error (m)")
-    print(
-        f"{'layout':>10} {'n':>3} {'eps':>4}  {'mean':>8}  {'median':>8}"
-    )
+    print(f"{'layout':>10} {'n':>3} {'eps':>4}  {'mean':>8}  {'median':>8}")
     for eps in (5.0, 10.0):
         for family in PLACEMENT_FAMILIES:
             for n_points in (4, 12):

@@ -74,9 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--device", default=None, help="for example 0, cpu, or mps; default lets ultralytics choose"
     )
-    parser.add_argument(
-        "--out-dir", default=str(project_root() / "results" / "detections_pose")
-    )
+    parser.add_argument("--out-dir", default=str(project_root() / "results" / "detections_pose"))
     parser.add_argument(
         "--limit", type=int, default=None, help="only the first N frames, for a quick test"
     )

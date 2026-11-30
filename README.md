@@ -251,12 +251,13 @@ src/
   perturb.py          calibration points, pixel perturbation, single trial
   tracking.py         frame list, detection/track CSV format, tracker wrappers, tracking scores,
                       pose-based foot points (ankle midpoint, box fallback)
-  viz.py              plots and overlays
+  viz.py              placeholder; plots are made in scripts/ and app/demo.py
 scripts/              runnable checks and experiments (below)
 tests/                pytest suite
 data/                 dataset (gitignored)
 results/              detection and track CSVs, id maps, tracking summary (committed, small);
-                      optional pose runs go to results/detections_pose/ and results/tracks_pose/
+                      optional pose runs go to results/detections_pose/, results/tracks_pose/,
+                      and results/tracks_pose_boxfeet/
 outputs/              results and plots (gitignored)
 docs/figures/         selected plots committed for this README
 ```
@@ -378,6 +379,8 @@ Dwell fires when a zone visit lasts at least `dwell_seconds`; the alarm starts a
 
 **Pose-based foot points (optional).** `run_pose_detection.py` runs YOLO11n-pose and YOLO11x-pose with the same detection settings. The foot point is the midpoint of the two ankle keypoints (COCO 15 and 16) when both have confidence ≥ 0.5 (`--ankle-conf`), and the box bottom-center otherwise. The trackers pass boxes only, so `run_tracking.py` links each track box back to its detection (IoU ≥ 0.9) to keep its foot point. Ankles sit a few centimeters above the floor, so the plain midpoint lands slightly too far from the camera; `--ankle-shift` moves it down by a fraction of the box height (default 0). `--ankle-conf 1.1` forces the box fallback for every person, which separates the pose detector's own effect from the foot point's.
 
+Result (C1, YOLO11x + DeepSORT, perfect calibration). An ablation keeps the pose tracks but drops the ankle columns, so every person uses the box bottom-center (results/tracks_pose_boxfeet/, outputs/events_on_tracks_C1_pose_boxfeet.csv). The pose detector alone lowers tracking recall from 0.446 to 0.371 (identity F1 zone / dwell / proximity 0.540 / 0.368 / 0.360 → 0.436 / 0.329 / 0.274). Ankle feet then lower it further (identity F1 0.218 / 0.188 / 0.127) and raise the mean ground distance from 0.22 m to about 0.36 m. The likely cause is that the ankles sit about 10 cm above the floor while the homography assumes points on the floor, so they project too far from the camera, more so for distant people; --ankle-shift is meant to correct this but was not tuned.
+
 **Linking tracks to people.** `idmap_C1_<detector>_<tracker>.csv` maps each track to the person it matched most often, with its purity. Tracks that never match get a unique negative `person_id` (`-track_id`). `relabel_tracks` keeps the higher-score row when two tracks map to the same person in one frame. The id map stays fixed during the calibration sweep.
 
 **Proximity on predicted tracks** is computed on the 1 m inner area for both predictions and ground truth (`outputs/gt_events_C1_proximity_inner.csv`, 310 events), so unannotated people near the edge do not create false pairs. Zone and dwell use the full answer key.
@@ -425,7 +428,7 @@ Dwell fires when a zone visit lasts at least `dwell_seconds`; the alarm starts a
 - [x] Calibration sweep on predicted tracks
 - [ ] Threshold-distance analysis and dwell-failure breakdown
 - [x] Add ε = 2 px for a finer guideline (more-points sweep)
-- [ ] Foot point: box bottom-center vs pose-model ankles
+- [x] Foot point: box bottom-center vs pose-model ankles
 - [x] Camera bump (small rotations) and calibration-layout experiments
 - [x] More than 4 points as a mitigation
 - [x] RANSAC against a badly clicked point
