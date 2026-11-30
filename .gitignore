@@ -2,6 +2,7 @@ data/
 outputs/*
 !outputs/report/
 !outputs/gt_events_*.csv
+!outputs/events_on_tracks_C1*.csv
 __pycache__/
 **/__pycache__/
 *.py[cod]
