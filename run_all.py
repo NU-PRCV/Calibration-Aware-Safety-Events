@@ -10,9 +10,9 @@ and stops on the first failure.
 
 Usage:
     python run_all.py --skip-perception          # reuse results/ detections and tracks
-    python run_all.py                            # full run; ultralytics picks the device
+    python run_all.py                            # full run (mps on a Mac, otherwise ultralytics chooses)
+    python run_all.py --device cpu               # full run on CPU
     python run_all.py --device 0                 # full run on the first NVIDIA GPU
-    python run_all.py --device mps               # full run on an Apple GPU
     python run_all.py --skip-perception --resume # keep the predicted-track sweep checkpoint
     python run_all.py --dry-run                  # print the steps without running them
 """
@@ -48,7 +48,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--device",
         default=None,
-        help="passed to run_detection.py, e.g. cpu, mps or 0 (default: let ultralytics choose)",
+        help="passed to run_detection.py, e.g. mps, cpu or 0 (default: mps on a Mac, otherwise ultralytics chooses)",
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the steps without running them"
@@ -142,6 +142,8 @@ def tail(path: Path, n: int = 20) -> str:
 
 def main() -> int:
     args = parse_args()
+    if args.device is None and sys.platform == "darwin":
+        args.device = "mps"
     steps = build_steps(args)
 
     print(f"python: {sys.executable}")

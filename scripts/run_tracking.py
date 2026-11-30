@@ -5,7 +5,7 @@ Reads results/detections/det_<cam>_<model>.csv and writes
 results/tracks/tracks_<cam>_<model>_<tracker>.csv, so 2 detectors and
 2 trackers give 4 track files. If the detections carry pose-based foot points
 (foot_u, foot_v, foot_source from run_pose_detection.py), each track row keeps
-the foot point of the detection it came from.2 trackers give 4 track files.
+the foot point of the detection it came from.
 
 Example:
     python scripts/run_tracking.py --cam C1 --trackers bytetrack deepsort
