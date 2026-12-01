@@ -7,6 +7,7 @@ scipy
 tqdm
 pytest
 streamlit
+# also installs torch (imported in src/tracking.py)
 ultralytics>=8.3
 supervision>=0.22,<0.27
 deep-sort-realtime>=1.3

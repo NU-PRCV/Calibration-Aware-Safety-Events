@@ -36,12 +36,12 @@ Click a checkbox on GitHub to mark a task done. Add notes after the task with ` 
 
 ## Code and repository
 
-- [ ] **D** · Dec 1 — Pin exact versions: `pip freeze > requirements-lock.txt`; note the Python version in the README
+- [x] **D** · Dec 1 — Pin exact versions: `pip freeze > requirements-lock.txt`; note the Python version in the README
 - [ ] **D** · Dec 1 — README: repo link, `_loose` track files note, MOTA 0.185, Demo section, `run_all.sh` run time
-- [ ] **T** · Nov 30 — Pose-based foot points code: PR, do not merge without review (optional)
-- [ ] **D** · Dec 1 — Review the pose PR and run it on the dataset (only if the PR arrives)
+- [x] **T** · Nov 30 — Pose-based foot points code: PR, do not merge without review (optional) — note: merged #13–#14; ablation in results/tracks_pose_boxfeet/
+- [x] **D** · Dec 1 — Review the pose PR and run it on the dataset (only if the PR arrives) — note: merged
 - [ ] **D** · Dec 2 — GitHub Actions: run ruff and pytest on every push; add the badge to the README (optional)
-- [ ] **D** · Dec 2 — Copy the final report figures to `docs/figures/`
+- [x] **D** · Dec 2 — Copy the final report figures to `docs/figures/` — note: (not needed: report figures are in outputs/report/)
 - [ ] **D** · Dec 3 — Fresh-clone check: clone, new venv, install, `pytest` passes
 - [ ] **D + T** · Dec 3 — All PRs merged; `main` is final
 - [ ] **D** · Dec 3 — Repo accessible to graders

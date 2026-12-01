@@ -3,11 +3,9 @@ outputs/*
 !outputs/report/
 !outputs/gt_events_*.csv
 !outputs/events_on_tracks_C1*.csv
-__pycache__/
 **/__pycache__/
 *.py[cod]
 .venv/
-.DS_Store
 **/.DS_Store
 .pytest_cache/
 .ruff_cache/
@@ -17,3 +15,5 @@ __pycache__/
 .coverage
 htmlcov/
 *.egg-info/
+.vscode/
+.idea/

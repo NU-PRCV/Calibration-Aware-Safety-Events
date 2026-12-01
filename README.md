@@ -236,7 +236,9 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Requires Python 3 with numpy, opencv-python, pandas, matplotlib, pyyaml, scipy, tqdm, and pytest. Detection and tracking also use `ultralytics` (YOLO, which installs PyTorch), `supervision` (ByteTrack), and `deep-sort-realtime` (DeepSORT). `setuptools<81` is pinned because `deep-sort-realtime` still imports `pkg_resources`. The heavy libraries are imported only inside the functions that use them, so the rest of the code and the tests run without them. On a Mac, pass `--device mps` to the detection script to use the GPU.
+Requires Python 3.10+ with numpy, opencv-python, pandas, matplotlib, pyyaml, scipy, tqdm, and pytest. Detection and tracking also use `ultralytics` (YOLO, which installs PyTorch), `supervision` (ByteTrack), and `deep-sort-realtime` (DeepSORT). `setuptools<81` is pinned because `deep-sort-realtime` still imports `pkg_resources`. The heavy libraries are imported only inside the functions that use them, so the rest of the code and the tests run without them. On a Mac, pass `--device mps` to the detection script to use the GPU.
+
+`requirements-lock.txt` records the exact versions used for the report; install it with `pip install -r requirements-lock.txt` to reproduce perception results as closely as possible (detection can still vary slightly across devices).
 
 ## Repository layout
 
@@ -251,7 +253,6 @@ src/
   perturb.py          calibration points, pixel perturbation, single trial
   tracking.py         frame list, detection/track CSV format, tracker wrappers, tracking scores,
                       pose-based foot points (ankle midpoint, box fallback)
-  viz.py              placeholder; plots are made in scripts/ and app/demo.py
 scripts/              runnable checks and experiments (below)
 tests/                pytest suite
 data/                 dataset (gitignored)
@@ -272,6 +273,8 @@ From the repository root, with the dataset at `data/Wildtrack_dataset` and the v
 ./run_all.sh --skip-perception --device cpu
 ./run_all.sh --skip-perception --resume # also keep sweep_C1_pred_tracks.csv checkpoint
 ```
+
+On Windows (or anywhere without bash), use `python run_all.py` with the same flags; it uses `--device mps` automatically on a Mac.
 
 `run_all.sh` runs tests, checks, C1/C6 zones and answer keys, all calibration sweeps, perception (unless skipped), track scoring and predicted-track sweeps, then report figures. It uses `set -euo pipefail`, writes each step’s stdout/stderr to `outputs/logs/<step>.log`, prints a one-line PASS/FAIL with timing per step, and ends with a summary table. `--skip-perception` reuses the committed CSVs in `results/` so you can skip YOLO and DeepSORT (~9 min per detector). By default it passes `--force` to `run_sweep_tracks.py` so the predicted-track sweep recomputes from scratch; `--resume` keeps the checkpoint and only fills missing trials.
 
@@ -361,7 +364,7 @@ Dwell fires when a zone visit lasts at least `dwell_seconds`; the alarm starts a
 
 **Event matching.** *Identity* scoring: events match when they share a type and identity (zone + person, or person pair) and overlap in time, one-to-one by temporal IoU. *Anonymous* scoring: zone and dwell events match by zone and time; proximity events by time and a pair midpoint within 1 m.
 
-**Detection and tracking.** Two detectors (YOLO11n and YOLO11x, person class only, confidence ≥ 0.1, image size 1280) run on the 400 annotated C1 frames. Each detection file is tracked with ByteTrack (motion and box overlap; also uses low-score boxes) and DeepSORT (adds an appearance embedding; receives boxes with score ≥ 0.3 and confirms a track after 2 frames). Both keep a lost track for 2 s (4 frames at 2 fps).
+**Detection and tracking.** Two detectors (YOLO11n and YOLO11x, person class only, confidence ≥ 0.1, image size 1280) run on the 400 annotated C1 frames. Each detection file is tracked with ByteTrack (motion and box overlap; also uses low-score boxes) and DeepSORT (adds an appearance embedding; receives boxes with score ≥ 0.3 and confirms a track after 2 frames). Both keep a lost track for 2 s (4 frames at 2 fps). Loosened tracker settings (results/tracks/tracks_C1_yolo11x_*_loose.csv) were run only as a sensitivity check for the perception error budget; they did not recover recall without adding false positives.
 
 **Track CSV format.** One row per tracked person per frame, boxes in original 1920 × 1080 pixels:
 
@@ -409,7 +412,7 @@ Result (C1, YOLO11x + DeepSORT, perfect calibration). An ablation keeps the pose
 - **Entering a zone** requires being 10 cm inside its edge.
 - **Re-projected positions are rounded to 6 decimals** (1 µm) before detection, because positions, zone edges and the 0.1 m band all fall on the 2.5 cm grid.
 - **The proximity pre-filter** (2.1 m) uses the positions being evaluated, never the ground truth, so false alarms caused by a bad *H* stay visible.
-- **Tracker inputs differ:** ByteTrack receives every box down to 0.1 confidence, DeepSORT only ≥ 0.3, so the tracker comparison includes that threshold difference. Loosened settings were tested only as a sensitivity check.
+- **Tracker inputs differ:** ByteTrack receives every box down to 0.1 confidence, DeepSORT only ≥ 0.3, so the tracker comparison includes that threshold difference.
 
 ## Limitations
 
