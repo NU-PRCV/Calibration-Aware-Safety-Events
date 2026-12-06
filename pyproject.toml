@@ -38,6 +38,7 @@ ignore = [
 # Scripts and the demo put the repo root on sys.path before importing src.
 "scripts/*" = ["E402"]
 "app/*" = ["E402"]
+"demo.py" = ["E402"]
 "tests/*" = ["B011", "E402"]
 
 [tool.ruff.format]

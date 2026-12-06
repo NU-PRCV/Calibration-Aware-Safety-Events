@@ -7,6 +7,14 @@ Camera-based safety rules are written in meters ("stay 1.5 m apart", "don't ente
 Course project for PRCV (CS 5330), Northeastern University.
 Dhanya Kini Bailoor and Tejaswini Sarikonda.
 
+## Quick demo (no dataset needed)
+
+```bash
+python demo.py
+```
+
+Runs pretrained YOLO11n (no training; weights download automatically on first use) on two committed C1 frames under `demo/`, maps foot points with the true homography *H\**, applies a 1° pitch bump, and writes side-by-side camera / bird's-eye figures to `demo_output/`. For the full interactive demo (needs the WILDTRACK download), use `streamlit run app/demo.py`.
+
 ---
 
 ## Status
@@ -254,12 +262,15 @@ src/
   tracking.py         frame list, detection/track CSV format, tracker wrappers, tracking scores,
                       pose-based foot points (ankle midpoint, box fallback)
 scripts/              runnable checks and experiments (below)
+demo/                 two C1 frames + C1 calibration for the standalone demo
+demo.py               quick demo script (no full dataset)
 tests/                pytest suite
 data/                 dataset (gitignored)
 results/              detection and track CSVs, id maps, tracking summary (committed, small);
                       optional pose runs go to results/detections_pose/, results/tracks_pose/,
                       and results/tracks_pose_boxfeet/
 outputs/              results and plots (gitignored)
+demo_output/          figures from demo.py (gitignored)
 docs/figures/         selected plots committed for this README
 ```
 
@@ -333,7 +344,7 @@ python scripts/compare_C1_C6.py           # → outputs/compare_C1_C6.csv, f1_vs
 # 8. All report figures and tables from the saved CSVs → outputs/report/
 python scripts/make_report_figures.py
 
-# Tests (86)
+# Tests (87)
 python -m pytest
 ```
 

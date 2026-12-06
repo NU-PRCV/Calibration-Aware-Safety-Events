@@ -3,6 +3,7 @@ outputs/*
 !outputs/report/
 !outputs/gt_events_*.csv
 !outputs/events_on_tracks_C1*.csv
+demo_output/
 **/__pycache__/
 *.py[cod]
 .venv/
