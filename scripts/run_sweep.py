@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep.py: the main calibration-noise experiment.
+# On C1 with perfect tracks and 4 calibration points, it runs 200 trials at each click-
+# noise level, saves every trial to outputs/sweep_C1_gt.csv and plots F1,
+# precision/recall and position error against noise. Trials run in parallel.
+# ============================================================================
 """Sweep calibration-pixel noise and summarize event scores on C1 GT tracks.
 
 Inputs:  configs/events.yaml, annotations, outputs/gt_events_C1.csv
@@ -55,6 +61,9 @@ _EVENTS: pd.DataFrame | None = None
 _CFG: dict | None = None
 
 
+# Runs once in each parallel worker: stores the shared inputs (tracks, answer key,
+# settings) so they are not copied for every job.
+# Returns: nothing.
 def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: dict) -> None:
     """Keep the shared inputs in each worker so every job is not pickled."""
     global _CAM_ID, _TRACKS, _EVENTS, _CFG
@@ -64,16 +73,22 @@ def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: d
     _CFG = cfg
 
 
+# Runs one (noise level, seed) trial inside a worker.
+# Returns: that trial's results dict.
 def _worker(job: tuple[float, int]) -> dict:
     """Run one (eps, seed) trial inside a worker process."""
     eps_px, seed = job
     return run_trial(_CAM_ID, eps_px, seed, _TRACKS, _EVENTS, _CFG)
 
 
+# Lists every (noise level, seed) pair to run.
+# Returns: a list of jobs.
 def _jobs() -> list[tuple[float, int]]:
     return [(float(eps_px), seed) for eps_px in EPS_PX for seed in SEEDS]
 
 
+# Runs every job in parallel, reusing the trial that was already timed.
+# Returns: a list of result dicts.
 def _run_sweep(
     cam_id: str,
     tracks: pd.DataFrame,
@@ -105,6 +120,9 @@ def _run_sweep(
     return results
 
 
+# Puts the results columns in a readable order (settings first, then scores, then
+# errors).
+# Returns: the ordered column names.
 def _column_order(columns: list[str]) -> list[str]:
     """Put identity columns first, then scores, delays, and position error."""
     ordered = ["eps_px", "seed"]
@@ -114,10 +132,14 @@ def _column_order(columns: list[str]) -> list[str]:
     return ordered
 
 
+# Gets one result column for all trials at one noise level.
+# Returns: an array of values.
 def _group_values(frame: pd.DataFrame, eps_px: float, column: str) -> np.ndarray:
     return frame.loc[np.isclose(frame["eps_px"], eps_px), column].to_numpy(dtype=float)
 
 
+# Prints F1 percentiles and position error at each noise level.
+# Returns: nothing.
 def _print_summary(frame: pd.DataFrame, zones: list[dict]) -> None:
     """Print F1 percentiles and position error at each noise level."""
     print(f"\n{N_TRIALS} trials at each eps, seeds {SEEDS[0]}..{SEEDS[-1]}")
@@ -139,6 +161,8 @@ def _print_summary(frame: pd.DataFrame, zones: list[dict]) -> None:
             print(f"  {label:<12} {np.mean(mean_values):8.4f} {np.mean(p95_values):8.4f}")
 
 
+# Mean and 5th to 95th percentile of one column at each noise level.
+# Returns: (mean, p5, p95).
 def _curve(frame: pd.DataFrame, column: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Mean and 5th/95th percentile of one column at each eps."""
     means, low, high = [], [], []
@@ -150,6 +174,8 @@ def _curve(frame: pd.DataFrame, column: str) -> tuple[np.ndarray, np.ndarray, np
     return np.asarray(means), np.asarray(low), np.asarray(high)
 
 
+# Zone name plus whether it sits inside the calibration area.
+# Returns: a label string.
 def _zone_label(zone: dict) -> str:
     """Zone name plus whether it sits inside the calibration-point hull."""
     inside = zone.get("inside_calibration_hull")
@@ -159,6 +185,8 @@ def _zone_label(zone: dict) -> str:
     return f"{zone['name']} ({place})"
 
 
+# Chooses the y-axis range so the shaded band stays visible.
+# Returns: (low, high).
 def _band_ylim(bands: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> tuple[float, float]:
     """Y limits that keep the 5th–95th band visible without a large empty region."""
     low = min(float(np.min(band[1])) for band in bands)
@@ -167,6 +195,8 @@ def _band_ylim(bands: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> tuple[
     return max(0.0, low - 0.12 * span), min(1.05, high + 0.08 * span)
 
 
+# Formats a plot axis (labels, grid).
+# Returns: nothing.
 def _style_axis(ax: plt.Axes, ylabel: str) -> None:
     ax.set_xlabel("calibration noise (px)")
     ax.set_ylabel(ylabel)
@@ -176,6 +206,8 @@ def _style_axis(ax: plt.Axes, ylabel: str) -> None:
     ax.legend(frameon=False)
 
 
+# Saves a figure to a file and closes it.
+# Returns: nothing.
 def _save(fig: plt.Figure, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
@@ -183,6 +215,8 @@ def _save(fig: plt.Figure, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Plots F1 against click noise for zone, dwell and proximity.
+# Returns: nothing; saves the figure.
 def _plot_f1_by_type(frame: pd.DataFrame, path: Path) -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     bands = [_curve(frame, f"f1_{event_type}") for event_type in EVENT_TYPES]
@@ -196,6 +230,8 @@ def _plot_f1_by_type(frame: pd.DataFrame, path: Path) -> None:
     _save(fig, path)
 
 
+# Plots F1 against click noise for each zone.
+# Returns: nothing; saves the figure.
 def _plot_f1_by_zone(frame: pd.DataFrame, zones: list[dict], path: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.8), sharey=True)
     collected: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
@@ -216,6 +252,8 @@ def _plot_f1_by_zone(frame: pd.DataFrame, zones: list[dict], path: Path) -> None
     _save(fig, path)
 
 
+# Plots position error in meters against click noise, per zone.
+# Returns: nothing; saves the figure.
 def _plot_position_error(frame: pd.DataFrame, zones: list[dict], path: Path) -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     scopes = [("overall", "", "0.25")] + [
@@ -234,6 +272,8 @@ def _plot_position_error(frame: pd.DataFrame, zones: list[dict], path: Path) -> 
     _save(fig, path)
 
 
+# Plots precision and recall against click noise.
+# Returns: nothing; saves the figure.
 def _plot_precision_recall(frame: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.8), sharey=True)
     collected: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
@@ -253,6 +293,8 @@ def _plot_precision_recall(frame: pd.DataFrame, path: Path) -> None:
     _save(fig, path)
 
 
+# Runs the full C1 noise sweep, saves the trial table and writes the plots.
+# Returns: nothing.
 def main() -> None:
     """Run the C1 noise sweep, save the trial table, and write the summary plots."""
     cfg = load_event_config(project_root() / "configs" / "events.yaml")

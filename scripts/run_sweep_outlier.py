@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep_outlier.py: the one-bad-click experiment (RANSAC).
+# With 12 points, every click gets 1 px of noise and one random point is pushed 0 to 50
+# px off. Three homographies are built from the same clicks: least squares (DLT), our
+# exhaustive RANSAC and OpenCV's RANSAC. Each is scored by its alarms, and we record
+# whether RANSAC found the bad point. 100 trials per size.
+# ============================================================================
 """Outlier calibration-click sweep on C1 ground-truth tracks (n12 layout).
 
 Every point gets a 1 px click error. One randomly chosen point also gets an
@@ -85,6 +92,9 @@ _H_STAR_I2W: np.ndarray | None = None
 _CV2_THRESH_M: float | None = None
 
 
+# Runs once in each parallel worker: stores the shared inputs (points, perfect pixels,
+# tracks, answer key, H*).
+# Returns: nothing.
 def _init_worker(
     cam_id: str,
     tracks: pd.DataFrame,
@@ -109,6 +119,8 @@ def _init_worker(
     _CV2_THRESH_M = float(cv2_thresh_m)
 
 
+# Runs zone, dwell and proximity on a tracks table and stacks the results.
+# Returns: one events table.
 def _detect_all(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     zone_events = detect_zone_events(tracks, cfg["zones"], cfg)
     dwell_events = detect_dwell_events(zone_events, cfg)
@@ -116,6 +128,9 @@ def _detect_all(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     return pd.concat([zone_events, dwell_events, proximity_events], ignore_index=True)
 
 
+# Puts true positions through H* to perfect foot pixels, back through the estimated
+# homography, then runs and scores the alarms.
+# Returns: a dict of scores and position error.
 def _score_with_H(
     H_estimated: np.ndarray,
     H_star: np.ndarray,
@@ -141,6 +156,8 @@ def _score_with_H(
     return out
 
 
+# Adds small click noise to every point and pushes one random point far off.
+# Returns: (clicked pixels, index of the bad point).
 def _apply_click_and_outlier(
     exact_pixels: np.ndarray,
     click_eps_px: float,
@@ -159,6 +176,8 @@ def _apply_click_and_outlier(
     return clicked, outlier_index
 
 
+# Builds the three homographies (DLT, our RANSAC, OpenCV RANSAC) from the same clicks.
+# Returns: a dict of estimator -> homography and which points it trusted.
 def estimate_homographies(
     pixels: np.ndarray,
     world_pts: np.ndarray,
@@ -208,6 +227,9 @@ def estimate_homographies(
     return results
 
 
+# One run: make the clicks with one bad point, build the three homographies and score
+# each.
+# Returns: a list of three result rows, one per estimator.
 def run_outlier_trial(
     outlier_mag_px: float,
     seed: int,
@@ -249,6 +271,8 @@ def run_outlier_trial(
     return rows
 
 
+# Runs one job (one trial) inside a parallel worker.
+# Returns: that trial's results.
 def _worker(job: tuple[float, int]) -> list[dict[str, Any]]:
     mag, seed = job
     assert _WORLD_PTS is not None and _EXACT_PIXELS is not None
@@ -267,10 +291,14 @@ def _worker(job: tuple[float, int]) -> list[dict[str, Any]]:
     )
 
 
+# Lists every (bad-click size, seed) to run.
+# Returns: a list of jobs.
 def _jobs() -> list[tuple[float, int]]:
     return [(float(mag), seed) for mag in OUTLIER_MAG_PX for seed in SEEDS]
 
 
+# Checks that with no bad click and no noise all three estimators give F1 = 1.
+# Returns: True if it passes.
 def _sanity_check(
     world_pts: np.ndarray,
     exact_pixels: np.ndarray,
@@ -306,11 +334,15 @@ def _sanity_check(
     return ok
 
 
+# Gets one result column for one estimator and bad-click size.
+# Returns: an array of values.
 def _group(frame: pd.DataFrame, estimator: str, mag: float, column: str) -> np.ndarray:
     mask = (frame["estimator"] == estimator) & np.isclose(frame["outlier_mag_px"], mag)
     return frame.loc[mask, column].to_numpy(dtype=float)
 
 
+# Prints mean F1 and RANSAC's detection rate per bad-click size.
+# Returns: nothing.
 def _print_summary(frame: pd.DataFrame) -> None:
     print(f"\n{N_TRIALS} trials per outlier magnitude, seeds {SEEDS[0]}..{SEEDS[-1]}")
     print(
@@ -342,6 +374,8 @@ def _print_summary(frame: pd.DataFrame) -> None:
             )
 
 
+# Plots F1 against bad-click size for the three estimators.
+# Returns: nothing; saves the figure.
 def _plot_f1(frame: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -376,6 +410,8 @@ def _plot_f1(frame: pd.DataFrame, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Sets up the 12 points, runs the sweep, saves results and the plot.
+# Returns: nothing.
 def main() -> None:
     cfg = load_event_config(project_root() / "configs" / "events.yaml")
     cam_id = str(cfg["camera"])

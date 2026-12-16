@@ -1,3 +1,10 @@
+# ============================================================================
+# evaluation.py: scores the alarms.
+# It matches the system's alarms to the answer key (same type, same person or pair,
+# overlapping in time), counts true positives, false positives and misses, and computes
+# precision, recall and F1. It also has an 'anonymous' version that ignores who the
+# person was.
+# ============================================================================
 """Event-level matching and scores."""
 
 from __future__ import annotations
@@ -30,6 +37,8 @@ MATCH_COLUMNS = [
 ]
 
 
+# Reads the time between frames from the settings (1 / fps).
+# Returns: the frame step in seconds.
 def frame_dt_from_config(cfg: dict[str, Any]) -> float:
     """Return the frame step 1/fps from an event config."""
     fps = float(cfg["fps"])
@@ -38,6 +47,9 @@ def frame_dt_from_config(cfg: dict[str, Any]) -> float:
     return 1.0 / fps
 
 
+# Stretches an alarm by one frame at the end so it covers its frames fully (otherwise a
+# one-frame alarm would last 0 s).
+# Returns: (start, end) in seconds.
 def covered_interval(start_time: float, end_time: float, frame_dt: float) -> tuple[float, float]:
     """Return the half-open interval of frames an event occupies.
 
@@ -52,6 +64,8 @@ def covered_interval(start_time: float, end_time: float, frame_dt: float) -> tup
     return float(start_time), float(end_time) + float(frame_dt)
 
 
+# Time overlap between a true and a predicted alarm: overlap divided by total span.
+# Returns: a number from 0 (no overlap) to 1 (identical).
 def temporal_iou(
     gt_start: float,
     gt_end: float,
@@ -69,6 +83,8 @@ def temporal_iou(
     return intersection / union
 
 
+# Keeps only the alarms of one type (zone, dwell or proximity).
+# Returns: a filtered table.
 def _events_of_type(events: pd.DataFrame, event_type: str) -> pd.DataFrame:
     """Keep rows of one event type without changing their index."""
     if events is None or events.empty or "event_type" not in events.columns:
@@ -77,6 +93,9 @@ def _events_of_type(events: pd.DataFrame, event_type: str) -> pd.DataFrame:
     return events.loc[events["event_type"] == event_type]
 
 
+# Says which columns must agree for two alarms to count as the same (person and zone, or
+# the two people for proximity).
+# Returns: a tuple of column names.
 def _identity_columns(event_type: str) -> tuple[str, ...]:
     """Columns that must agree before two events can match."""
     if event_type == "proximity":
@@ -86,6 +105,8 @@ def _identity_columns(event_type: str) -> tuple[str, ...]:
     raise ValueError(f"Unknown event type: {event_type}")
 
 
+# Cleans an ID value so 1 and 1.0 count as the same person.
+# Returns: the cleaned value.
 def _key_value(value: Any) -> Any:
     """Normalize an identity field so 1 and 1.0 are the same person."""
     if isinstance(value, str):
@@ -99,6 +120,8 @@ def _key_value(value: Any) -> Any:
     return number
 
 
+# Builds the 'who and where' key of one alarm.
+# Returns: a tuple key, or None if a needed field is missing.
 def _identity(row: pd.Series, columns: tuple[str, ...]) -> tuple[Any, ...] | None:
     """Build an identity key, or None when a required field is missing."""
     values = []
@@ -110,6 +133,9 @@ def _identity(row: pd.Series, columns: tuple[str, ...]) -> tuple[Any, ...] | Non
     return tuple(values)
 
 
+# Safety check: stops with a clear error if an events table is missing columns the
+# matcher needs.
+# Returns: nothing.
 def _require_columns(events: pd.DataFrame, columns: tuple[str, ...], event_type: str) -> None:
     """Raise if a non-empty event table is missing columns the matcher needs."""
     if events.empty:
@@ -119,11 +145,17 @@ def _require_columns(events: pd.DataFrame, columns: tuple[str, ...], event_type:
         raise ValueError(f"{event_type} events are missing columns: {missing}")
 
 
+# Makes an empty match table with the right columns.
+# Returns: the empty DataFrame.
 def _empty_matches() -> pd.DataFrame:
     """Return a match table with the delay columns and no rows."""
     return pd.DataFrame(columns=MATCH_COLUMNS)
 
 
+# Pairs predicted alarms with answer-key alarms of one type, one to one, preferring the
+# biggest time overlap.
+# Returns: (matched pairs, unmatched answer-key alarms = misses, unmatched predictions =
+# false alarms).
 def match_events(
     gt_df: pd.DataFrame,
     pred_df: pd.DataFrame,
@@ -213,6 +245,9 @@ def match_events(
     return pairs, unmatched_gt, unmatched_pred
 
 
+# Computes precision, recall and F1 from the counts. If a value cannot be computed it is
+# NaN, not 0 or 1.
+# Returns: (precision, recall, F1).
 def _metrics(tp: int, fp: int, fn: int) -> tuple[float, float, float]:
     """Precision, recall, and F1. Undefined rates are NaN, not 0 or 1."""
     precision = tp / (tp + fp) if tp + fp else math.nan
@@ -226,6 +261,8 @@ def _metrics(tp: int, fp: int, fn: int) -> tuple[float, float, float]:
     return precision, recall, f1
 
 
+# Builds one row of the score table for an alarm type (and zone).
+# Returns: a dict with tp, fp, fn, precision, recall, f1.
 def _score_row(event_type: str, zone_id: str, tp: int, fp: int, fn: int) -> dict[str, Any]:
     """One score row for an event type or a single zone."""
     precision, recall, f1 = _metrics(tp, fp, fn)
@@ -241,6 +278,8 @@ def _score_row(event_type: str, zone_id: str, tp: int, fp: int, fn: int) -> dict
     }
 
 
+# Lists the zones to score, in the order from the settings file.
+# Returns: a list of zone IDs.
 def _zone_ids(cfg: dict[str, Any], gt: pd.DataFrame, pred: pd.DataFrame) -> list[Any]:
     """Config zone order, then any extra zone ids present in the events."""
     ordered = [zone["id"] for zone in cfg.get("zones", [])]
@@ -256,6 +295,9 @@ def _zone_ids(cfg: dict[str, Any], gt: pd.DataFrame, pred: pd.DataFrame) -> list
     return ordered + extra
 
 
+# Counts true positives, false positives and misses for one zone, or for all zones when
+# zone_id is 'all'.
+# Returns: (tp, fp, fn).
 def _counts_for_zone(
     pairs: list[dict[str, Any]],
     unmatched_gt: pd.DataFrame,
@@ -271,6 +313,8 @@ def _counts_for_zone(
     return tp, fp, fn
 
 
+# Main scoring function (identity scoring: the alarm must be for the right person).
+# Returns: (score table per alarm type and zone, table of matched pairs).
 def score_events(
     gt_df: pd.DataFrame,
     pred_df: pd.DataFrame,
@@ -318,6 +362,8 @@ def score_events(
     return scores, matches[MATCH_COLUMNS]
 
 
+# Finds the time where two alarms overlap.
+# Returns: (start, end), or None if they do not overlap.
 def overlap_interval(
     gt_start: float,
     gt_end: float,
@@ -335,6 +381,9 @@ def overlap_interval(
     return float(lo), float(hi)
 
 
+# Average point halfway between two people during an alarm (used to compare proximity
+# alarms without IDs).
+# Returns: an (X, Y) point, or None.
 def mean_pair_midpoint(
     tracks: pd.DataFrame,
     person_a: Any,
@@ -366,6 +415,9 @@ def mean_pair_midpoint(
     return np.array([float(mid_x.mean()), float(mid_y.mean())], dtype=np.float64)
 
 
+# Like match_events, but does not require the same person ID: only the right time and
+# place.
+# Returns: (matched pairs, missed alarms, false alarms).
 def match_events_anonymous(
     gt_df: pd.DataFrame,
     pred_df: pd.DataFrame,
@@ -462,6 +514,10 @@ def match_events_anonymous(
     return pairs, unmatched_gt, unmatched_pred
 
 
+# Anonymous scoring: was there an alarm in the right zone at the right time, whoever it
+# was for. For proximity, the pair's midpoint must be within max_midpoint_dist_m. Shows
+# how much ID switches cost.
+# Returns: (score table, matched pairs).
 def score_events_anonymous(
     gt_df: pd.DataFrame,
     pred_df: pd.DataFrame,

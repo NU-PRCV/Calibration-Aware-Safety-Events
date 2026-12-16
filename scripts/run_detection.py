@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_detection.py: runs YOLO on the camera frames.
+# Runs YOLO11n and YOLO11x (person class only, image size 1280, confidence 0.1) on the
+# 400 annotated frames and saves results/detections/det_<cam>_<model>.csv plus a timing
+# summary.
+# ============================================================================
 """Run person detectors on the annotated frames of one camera.
 
 Writes one CSV per model to results/detections/det_<cam>_<model>.csv and a
@@ -38,6 +44,8 @@ DEFAULT_CONF = 0.1
 DEFAULT_IMGSZ = 1280
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -57,6 +65,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Runs one YOLO model on every annotated frame.
+# Returns: (detections table with boxes and scores, milliseconds per frame).
 def detect(
     model_path: str, frames: pd.DataFrame, args: argparse.Namespace
 ) -> tuple[pd.DataFrame, float]:
@@ -91,6 +101,8 @@ def detect(
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS), ms_per_frame
 
 
+# Runs each chosen model, saves the detection CSVs and the timing summary.
+# Returns: nothing.
 def main() -> None:
     args = parse_args()
     cam_id = normalize_cam_id(args.cam)

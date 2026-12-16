@@ -1,3 +1,9 @@
+# ============================================================================
+# data.py: reads the WILDTRACK dataset.
+# It turns the annotation JSON files into one table with a row per person per frame
+# (frame, time, person ID, box in this camera, visible or not, and true floor position
+# in meters). It also holds the floor-grid constants and the C1-C7 camera name lookup.
+# ============================================================================
 """Load WILDTRACK frame annotations and ground-plane positions."""
 
 from __future__ import annotations
@@ -69,11 +75,16 @@ ANNOTATION_COLUMNS = [
 ]
 
 
+# Finds the repository's top folder (the one that contains src/).
+# Returns: that folder as a Path.
 def project_root() -> Path:
     """Return the repository root (parent of src/)."""
     return Path(__file__).resolve().parents[1]
 
 
+# Works out where the dataset folder is, whether you run from the repo folder or
+# somewhere else.
+# Returns: the dataset folder as a Path.
 def resolve_dataset_root(root: str | Path) -> Path:
     """Resolve a dataset path from the cwd or the repository root."""
     path = Path(root)
@@ -85,6 +96,9 @@ def resolve_dataset_root(root: str | Path) -> Path:
     raise FileNotFoundError(f"Dataset root not found: {root}")
 
 
+# Converts a WILDTRACK position ID (one 2.5 cm square on the 480 x 1440 floor grid) into
+# floor coordinates. Column = ID % 480, row = ID // 480.
+# Returns: (X, Y) in meters.
 def position_id_to_world(pos_id: int) -> tuple[float, float]:
     """Map a positionID on the 480 x 1440 grid to ground-plane meters.
 
@@ -105,6 +119,8 @@ def position_id_to_world(pos_id: int) -> tuple[float, float]:
     return x_m, y_m
 
 
+# Cleans up a camera name so '1', 'c1' and 'C1' all become 'C1'.
+# Returns: the camera name as a string, e.g. 'C1'.
 def normalize_cam_id(cam_id: str | int) -> str:
     """Return a camera folder name such as 'C1'."""
     if isinstance(cam_id, int):
@@ -119,12 +135,16 @@ def normalize_cam_id(cam_id: str | int) -> str:
     return name
 
 
+# Gives the camera's index inside the annotation files (C1 is 0, C2 is 1, ...).
+# Returns: an integer from 0 to 6.
 def view_num_for_camera(cam_id: str | int) -> int:
     """Return the 0-based viewNum for a camera. C1 is viewNum 0."""
     name = normalize_cam_id(cam_id)
     return int(name[1:]) - 1
 
 
+# Points to the annotations_positions folder inside the dataset.
+# Returns: that folder as a Path.
 def annotation_dir(root: str | Path) -> Path:
     """Return the annotations_positions directory."""
     path = resolve_dataset_root(root) / "annotations_positions"
@@ -133,6 +153,9 @@ def annotation_dir(root: str | Path) -> Path:
     return path
 
 
+# Checks the gap between annotation file numbers (WILDTRACK uses steps of 5) and prints
+# it.
+# Returns: the step as an integer.
 def detected_filename_spacing(frame_numbers: list[int]) -> int:
     """Print and return the step between consecutive annotation filenames."""
     if len(frame_numbers) < 2:
@@ -151,6 +174,9 @@ def detected_filename_spacing(frame_numbers: list[int]) -> int:
     return spacing
 
 
+# Takes one person from an annotation file and pulls out their box in one camera.
+# Returns: (xmin, ymin, xmax, ymax, visible) where visible is True if the camera sees
+# them.
 def _view_box(person: dict, view_num: int) -> tuple[int, int, int, int, bool]:
     """Return one camera's box and whether the person is visible in that view."""
     view = next(
@@ -167,6 +193,10 @@ def _view_box(person: dict, view_num: int) -> tuple[int, int, int, int, bool]:
     return xmin, ymin, xmax, ymax, visible
 
 
+# Main loader: reads every annotation file for one camera and builds the ground-truth
+# table used everywhere else.
+# Returns: a DataFrame with one row per person per frame (frame_idx, time_sec,
+# person_id, box, visible, X_m, Y_m).
 def load_annotations(root: str | Path, cam_id: str | int) -> pd.DataFrame:
     """Load per-person annotations for one camera.
 

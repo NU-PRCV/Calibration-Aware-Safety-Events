@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_zero_noise.py: the sanity check for the calibration pipeline.
+# With zero click error the estimated homography equals H*, so every person comes back
+# unchanged and every F1 must be 1. Also runs one 5 px trial to show scores do drop with
+# noise, and records which zones sit inside the calibration area.
+# ============================================================================
 """Check that zero calibration noise reproduces ground-truth events exactly.
 
 Inputs:  configs/events.yaml, annotations, outputs/gt_events_C1.csv
@@ -36,22 +42,31 @@ MAX_ZERO_ERROR_M = 1e-6
 EXPECTED_INSIDE = {"near": False, "medium": True, "far": True}
 
 
+# Checks whether a value is NaN.
+# Returns: True or False.
 def _is_nan(value: object) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
 
+# Formats a number for printing (nan stays nan).
+# Returns: a string.
 def _format(value: object) -> str:
     if _is_nan(value):
         return "nan"
     return f"{float(value):.4f}"
 
 
+# Loads the true positions this camera can see.
+# Returns: a table (time_sec, person_id, X_m, Y_m).
 def _visible_tracks(cam_id: str) -> pd.DataFrame:
     annotations = load_annotations(resolve_dataset_root(DATA_ROOT), cam_id)
     visible = annotations.loc[annotations["visible"], ["time_sec", "person_id", "X_m", "Y_m"]]
     return visible.copy()
 
 
+# Prints which zones are inside the calibration area and checks it matches what is
+# expected.
+# Returns: True if as expected.
 def _print_hull(cfg: dict) -> bool:
     """Print which zones lie inside the calibration hull. Return True if as expected."""
     print("Zone vs wide calibration hull (boundary counts as inside)")
@@ -70,6 +85,8 @@ def _print_hull(cfg: dict) -> bool:
     return ok
 
 
+# Saves each zone with its 'inside calibration area' flag for later plots.
+# Returns: the saved file path.
 def _save_zone_metadata(cfg: dict, cam_id: str) -> Path:
     """Store the hull flag with each zone for later plots."""
     payload = {
@@ -90,10 +107,14 @@ def _save_zone_metadata(cfg: dict, cam_id: str) -> Path:
     return path
 
 
+# Picks out the F1 values from a trial's results.
+# Returns: a dict of name -> F1.
 def _f1_keys(result: dict) -> dict[str, float]:
     return {key: float(value) for key, value in result.items() if key.startswith("f1_")}
 
 
+# Checks that every F1 is 1 and the largest position error is basically 0.
+# Returns: (passed or not, list of reasons if not).
 def _zero_noise_ok(result: dict) -> tuple[bool, list[str]]:
     """True when every F1 is 1 and the largest position error is under 1e-6 m."""
     reasons = []
@@ -105,6 +126,8 @@ def _zero_noise_ok(result: dict) -> tuple[bool, list[str]]:
     return not reasons, reasons
 
 
+# Prints precision, recall, F1 and start delay for each alarm type and zone.
+# Returns: nothing.
 def _print_score_table(result: dict, zone_ids: list[str]) -> None:
     print(f"eps_px={result['eps_px']}  seed={result['seed']}")
     print(f"  {'score':<22} {'precision':>10} {'recall':>10} {'f1':>10} {'mean delay':>12}")
@@ -136,6 +159,8 @@ def _print_score_table(result: dict, zone_ids: list[str]) -> None:
         )
 
 
+# Runs five zero-noise trials and one 5 px trial for C1 and prints PASS or FAIL.
+# Returns: nothing.
 def main() -> None:
     """Run five zero-noise trials and one 5 px trial for camera C1."""
     cfg = load_event_config(project_root() / "configs" / "events.yaml")

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# inspect_dataset.py: a first look at the raw dataset.
+# Prints the folder layout, one annotation record, camera 1's calibration files, whether
+# translations are in meters or cm, and the image size.
+# ============================================================================
 """Print the WILDTRACK layout, one annotation, and camera-1 calibration files.
 
 Inputs:  data/Wildtrack_dataset (or --dataset PATH).
@@ -19,11 +24,15 @@ import sys
 from pathlib import Path
 
 
+# Finds the repository's top folder.
+# Returns: the path.
 def repo_root() -> Path:
     """Return the repository root (parent of scripts/)."""
     return Path(__file__).resolve().parents[1]
 
 
+# Finds the dataset folder.
+# Returns: the path.
 def resolve_dataset(explicit: Path | None) -> Path:
     """Find the dataset directory, preferring data/Wildtrack when it exists."""
     if explicit is not None:
@@ -55,6 +64,8 @@ def resolve_dataset(explicit: Path | None) -> Path:
     raise SystemExit(f"data/Wildtrack was not found. Multiple candidates:\n{listed}")
 
 
+# Counts the visible files in a folder.
+# Returns: the count.
 def file_count(directory: Path) -> int:
     """Count non-hidden files directly inside directory."""
     return sum(
@@ -62,6 +73,8 @@ def file_count(directory: Path) -> int:
     )
 
 
+# Prints the top two folder levels and how many files each holds.
+# Returns: nothing.
 def print_structure(dataset: Path) -> None:
     """Print the top two directory levels and how many files each holds."""
     print("\n=== 1. Folder structure (top 2 levels) ===")
@@ -80,6 +93,8 @@ def print_structure(dataset: Path) -> None:
             print(f"    {path.name}/{child.name}/  ({file_count(child)} files)")
 
 
+# Finds the first annotation file.
+# Returns: its path.
 def first_annotation(dataset: Path) -> Path:
     """Return the first annotation JSON, preferring annotations_positions/."""
     preferred = dataset / "annotations_positions"
@@ -90,6 +105,8 @@ def first_annotation(dataset: Path) -> Path:
     return json_files[0]
 
 
+# Prints the fields of one annotation file and one full person record.
+# Returns: nothing.
 def print_annotation(dataset: Path) -> None:
     """Print the keys of one annotation file and one full record."""
     print("\n=== 2. Annotation JSON ===")
@@ -124,6 +141,8 @@ def print_annotation(dataset: Path) -> None:
     print(json.dumps(payload, indent=2))
 
 
+# Guesses the file format (XML, JSON, ...) from the text.
+# Returns: the format name.
 def describe_format(text: str) -> str:
     """Name the file format from its contents."""
     head = text.lstrip()[:300]
@@ -136,6 +155,8 @@ def describe_format(text: str) -> str:
     return f"unrecognized text starting with {head[:60]!r}"
 
 
+# Lists the calibration files and prints camera 1's intrinsic and extrinsic files.
+# Returns: (intrinsic path, extrinsic path).
 def print_calibrations(dataset: Path) -> tuple[Path | None, Path | None]:
     """List calibration files and print one camera-1 intrinsic and extrinsic.
 
@@ -196,6 +217,8 @@ def print_calibrations(dataset: Path) -> tuple[Path | None, Path | None]:
     return intrinsic, extrinsic
 
 
+# Finds the first file whose folder and name contain the given words.
+# Returns: the path, or None.
 def _match_file(files: list[Path], parent_token: str, stem_token: str) -> Path | None:
     """Return the first file whose parent path and stem contain the given tokens."""
     matches = [
@@ -206,6 +229,8 @@ def _match_file(files: list[Path], parent_token: str, stem_token: str) -> Path |
     return matches[0] if matches else None
 
 
+# Reads the numbers inside an XML tag like <tvec>...</tvec>.
+# Returns: a list of floats.
 def _tagged_numbers(text: str, tag: str) -> list[float]:
     """Return floats inside the first <tag>...</tag> block."""
     match = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", text, flags=re.I | re.S)
@@ -217,6 +242,8 @@ def _tagged_numbers(text: str, tag: str) -> list[float]:
     ]
 
 
+# Prints translation sizes and whether they look like meters or centimeters.
+# Returns: nothing.
 def print_translation_units(dataset: Path, extrinsic: Path | None) -> None:
     """Print translation magnitudes and whether they look like meters or centimeters."""
     print("\n=== 4. Translation magnitude ===")
@@ -286,6 +313,8 @@ def print_translation_units(dataset: Path, extrinsic: Path | None) -> None:
         )
 
 
+# Reads an image's width and height from its file header.
+# Returns: (width, height, format).
 def image_size(path: Path) -> tuple[int, int, str]:
     """Read width and height from a PNG or JPEG header."""
     with path.open("rb") as handle:
@@ -311,6 +340,8 @@ def image_size(path: Path) -> tuple[int, int, str]:
     raise SystemExit(f"Could not read image dimensions from header: {path}")
 
 
+# Finds the first image file in the dataset.
+# Returns: its path.
 def first_image(dataset: Path) -> Path:
     """Return the first image file under the dataset."""
     extensions = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
@@ -324,6 +355,8 @@ def first_image(dataset: Path) -> Path:
     return images[0]
 
 
+# Prints the pixel size of one frame.
+# Returns: nothing.
 def print_image_size(dataset: Path) -> None:
     """Print the pixel size of one frame."""
     print("\n=== 5. Image frame size ===")
@@ -333,6 +366,8 @@ def print_image_size(dataset: Path) -> None:
     print(f"Size: {width} x {height} pixels ({source})")
 
 
+# Runs every inspection section.
+# Returns: nothing.
 def main() -> None:
     """Run every inspection section."""
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep_bump.py: the camera-bump experiment.
+# Clicks are perfect, but the camera is turned slightly after calibration (pitch, yaw or
+# roll, 0 to 1 degree). People are projected into the bumped view and brought back with
+# the old H*. 100 trials per angle and axis; only the knock direction (+ or -) is
+# random. Saves outputs/sweep_<cam>_bump.csv and plots.
+# ============================================================================
 """Camera-bump sweep on ground-truth tracks.
 
 After calibration, the camera is rotated by a small angle about one axis of
@@ -96,6 +103,9 @@ _EVENTS: pd.DataFrame | None = None
 _CFG: dict | None = None
 
 
+# Runs once in each parallel worker: stores the shared inputs (tracks, answer key,
+# settings) so they are not copied for every job.
+# Returns: nothing.
 def _init_worker(
     K: np.ndarray,
     R: np.ndarray,
@@ -115,6 +125,8 @@ def _init_worker(
     _CFG = cfg
 
 
+# Runs zone, dwell and proximity on a tracks table and stacks the results.
+# Returns: one events table.
 def _detect_all(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     zone_events = detect_zone_events(tracks, cfg["zones"], cfg)
     dwell_events = detect_dwell_events(zone_events, cfg)
@@ -122,6 +134,8 @@ def _detect_all(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     return pd.concat([zone_events, dwell_events, proximity_events], ignore_index=True)
 
 
+# Summarizes position errors in meters (mean, median, 95th percentile, max).
+# Returns: a dict.
 def _error_stats(errors: np.ndarray) -> dict[str, float]:
     if len(errors) == 0:
         return {"mean": math.nan, "median": math.nan, "p95": math.nan, "max": math.nan}
@@ -133,6 +147,8 @@ def _error_stats(errors: np.ndarray) -> dict[str, float]:
     }
 
 
+# Builds the small rotation for one axis and angle (sign gives the direction).
+# Returns: a 3 x 3 rotation matrix.
 def rotation_delta(axis: str, angle_deg: float, sign: float) -> np.ndarray:
     """Small rotation matrix about one camera-frame axis."""
     if axis not in AXIS_VECTORS:
@@ -143,6 +159,8 @@ def rotation_delta(axis: str, angle_deg: float, sign: float) -> np.ndarray:
     return np.asarray(R_delta, dtype=np.float64)
 
 
+# Turns the camera on its mount without moving it: R' = R_delta R, t' = R_delta t.
+# Returns: (new R, new t).
 def bump_pose(
     R: np.ndarray,
     t: np.ndarray,
@@ -157,11 +175,16 @@ def bump_pose(
     return R_bumped, t_bumped
 
 
+# Roughly how many pixels the image centre moves for a given turn: f x tan(angle).
+# Returns: pixels.
 def equivalent_pixel_shift(focal_length_px: float, angle_deg: float) -> float:
     """Approximate image-centre shift for a pure rotation: f * tan(θ)."""
     return float(focal_length_px) * math.tan(math.radians(float(angle_deg)))
 
 
+# One bump run: build the bumped camera, project true positions into its view, bring
+# them back with the old H*, run alarms and score.
+# Returns: a dict of results.
 def run_bump_trial(
     axis: str,
     angle_deg: float,
@@ -218,10 +241,14 @@ def run_bump_trial(
     return result
 
 
+# Lists every (axis, angle, seed) to run.
+# Returns: a list of jobs.
 def _jobs(axes: tuple[str, ...]) -> list[tuple[str, float, int]]:
     return [(axis, float(angle), seed) for axis in axes for angle in ANGLES_DEG for seed in SEEDS]
 
 
+# Runs one job (one trial) inside a parallel worker.
+# Returns: that trial's results.
 def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     axis, angle, seed = job
     assert _K is not None and _R is not None and _T is not None
@@ -231,11 +258,15 @@ def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     return run_bump_trial(axis, angle, seed, _K, _R, _T, _H_STAR_I2W, _TRACKS, _EVENTS, _CFG)
 
 
+# Gets one result column for one axis and angle.
+# Returns: an array of values.
 def _group(frame: pd.DataFrame, axis: str, angle: float, column: str) -> np.ndarray:
     mask = (frame["axis"] == axis) & np.isclose(frame["angle_deg"], angle)
     return frame.loc[mask, column].to_numpy(dtype=float)
 
 
+# Checks that angle 0 (no bump) gives F1 = 1 for every alarm type on every axis.
+# Returns: True if it passes.
 def _sanity_check(frame: pd.DataFrame, axes: tuple[str, ...]) -> bool:
     print("\nSanity check: angle 0 → F1 = 1.0 for every axis")
     ok = True
@@ -252,6 +283,8 @@ def _sanity_check(frame: pd.DataFrame, axes: tuple[str, ...]) -> bool:
     return ok
 
 
+# Prints the approximate pixel shift for each tested angle.
+# Returns: nothing.
 def _print_equivalent_shifts(focal_px: float) -> None:
     print(f"\nEquivalent pixel shift at image centre ≈ f·tan(θ), f = {focal_px:.1f} px")
     print(f"  {'angle_deg':>10}  {'equiv_px':>10}")
@@ -259,6 +292,8 @@ def _print_equivalent_shifts(focal_px: float) -> None:
         print(f"  {angle:10g}  {equivalent_pixel_shift(focal_px, angle):10.3f}")
 
 
+# Prints mean F1 and position error per axis and angle.
+# Returns: nothing.
 def _print_summary(frame: pd.DataFrame, axes: tuple[str, ...]) -> None:
     print(f"\n{N_TRIALS} trials per (axis, angle), seeds {SEEDS[0]}..{SEEDS[-1]}")
     for axis in axes:
@@ -285,6 +320,8 @@ def _print_summary(frame: pd.DataFrame, axes: tuple[str, ...]) -> None:
             )
 
 
+# Plots F1 against bump angle for each axis.
+# Returns: nothing; saves the figure.
 def _plot_f1(frame: pd.DataFrame, path: Path, cam_id: str, axes: tuple[str, ...]) -> None:
     fig, axes_plot = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
     for ax, event_type in zip(axes_plot, EVENT_TYPES):
@@ -324,6 +361,8 @@ def _plot_f1(frame: pd.DataFrame, path: Path, cam_id: str, axes: tuple[str, ...]
     print(f"Saved {path.name}")
 
 
+# Plots position error against bump angle for each axis.
+# Returns: nothing; saves the figure.
 def _plot_position(frame: pd.DataFrame, path: Path, cam_id: str, axes: tuple[str, ...]) -> None:
     scopes = [("overall", "pos_mean_m")] + [(z, f"pos_mean_m_{z}") for z in ZONE_IDS]
     n = len(axes)
@@ -357,6 +396,9 @@ def _plot_position(frame: pd.DataFrame, path: Path, cam_id: str, axes: tuple[str
     print(f"Saved {path.name}")
 
 
+# Puts the results columns in a readable order (settings first, then scores, then
+# errors).
+# Returns: the ordered column names.
 def _column_order(columns: list[str]) -> list[str]:
     ordered = ["axis", "angle_deg", "seed", "sign"]
     for prefix in ("f1_", "precision_", "recall_", "pos_"):
@@ -365,6 +407,8 @@ def _column_order(columns: list[str]) -> list[str]:
     return ordered
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cam", default="C1", help="Camera id (default C1)")
@@ -376,6 +420,8 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Runs the bump sweep for one camera, checks angle 0, saves results and plots.
+# Returns: nothing.
 def main() -> None:
     args = _parse_args()
     cam_id = normalize_cam_id(args.cam)

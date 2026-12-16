@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# show_zones.py: draws the three safety zones.
+# Saves a top-down floor view (zones, true positions, camera position) and the zones
+# projected onto the camera's first frame, and prints each zone's distance from the
+# camera.
+# ============================================================================
 """Draw the configured ground zones in a top-down view and on the first frame.
 
 Inputs:  configs/events.yaml (C1) or configs/events_<cam>.yaml; annotations
@@ -42,6 +48,8 @@ ZONE_COLORS = {
 }
 
 
+# Gives each zone its own colour.
+# Returns: an (R, G, B) colour.
 def _zone_color(zone_id: str, index: int) -> tuple[float, float, float]:
     if zone_id in ZONE_COLORS:
         return ZONE_COLORS[zone_id]
@@ -49,16 +57,22 @@ def _zone_color(zone_id: str, index: int) -> tuple[float, float, float]:
     return cycle[index % len(cycle)]
 
 
+# Converts a colour to the (B, G, R) order OpenCV uses.
+# Returns: a (B, G, R) colour.
 def _bgr(color: tuple[float, float, float]) -> tuple[int, int, int]:
     red, green, blue = color
     return int(round(blue * 255)), int(round(green * 255)), int(round(red * 255))
 
 
+# Works out where the camera is in floor coordinates.
+# Returns: (X, Y, Z) in meters.
 def _camera_center(R: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Return the camera center in world meters, shape (3,)."""
     return (-R.T @ t).ravel()
 
 
+# Checks that a zone's corners are in front of the camera and inside the image.
+# Returns: True or False.
 def _corners_inside(uv: np.ndarray, depth: np.ndarray, width: int, height: int) -> bool:
     return bool(
         np.all(
@@ -71,6 +85,8 @@ def _corners_inside(uv: np.ndarray, depth: np.ndarray, width: int, height: int) 
     )
 
 
+# Loads the image of the earliest annotated frame.
+# Returns: (path, image).
 def first_frame_image(dataset: Path, cam_id: str) -> tuple[Path, np.ndarray]:
     """Load the image that matches the earliest annotation file."""
     annotations = sorted((dataset / "annotations_positions").glob("*.json"))
@@ -91,6 +107,8 @@ def first_frame_image(dataset: Path, cam_id: str) -> tuple[Path, np.ndarray]:
     return matches[0], image
 
 
+# Saves the top-down plot of zones, true positions and the camera.
+# Returns: nothing.
 def save_birdseye(
     path: Path,
     positions: np.ndarray,
@@ -139,6 +157,8 @@ def save_birdseye(
     plt.close(fig)
 
 
+# Projects each zone onto the frame with H* and saves the picture.
+# Returns: nothing.
 def save_image_overlay(
     path: Path,
     image: np.ndarray,
@@ -209,6 +229,8 @@ def save_image_overlay(
         raise OSError(f"Could not write {path}")
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -219,6 +241,8 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Loads the zone settings, prints zone distances and saves both pictures.
+# Returns: nothing.
 def main() -> None:
     """Load the event config, print zone distances, and save both figures."""
     args = _parse_args()

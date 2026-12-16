@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_homography.py: checks that H* is correct for every camera.
+# Draws a 1 m floor grid and the true people positions on each camera's first frame. If
+# the red projected dots land on the feet (green box-bottom dots), the homography and
+# the C1-C7 file names are right. Saves one picture per camera and prints the pixel
+# errors.
+# ============================================================================
 """Overlay each camera's ground-truth homography on its first annotated frame.
 
 Inputs:  data/Wildtrack_dataset images and calibrations for C1–C7.
@@ -46,6 +53,8 @@ GREEN = (0, 220, 0)
 RED = (0, 0, 255)
 
 
+# Loads the earliest annotation file.
+# Returns: (file path, list of people in it).
 def first_annotation(dataset: Path) -> tuple[Path, list[dict]]:
     """Load the earliest annotation JSON."""
     files = sorted((dataset / "annotations_positions").glob("*.json"))
@@ -57,6 +66,8 @@ def first_annotation(dataset: Path) -> tuple[Path, list[dict]]:
     return files[0], payload
 
 
+# Finds the camera image that belongs to an annotation frame.
+# Returns: the image path.
 def frame_image(dataset: Path, cam_id: str, frame_stem: str) -> Path:
     """Return the image whose filename stem matches an annotation frame."""
     folder = dataset / "Image_subsets" / cam_id
@@ -70,6 +81,9 @@ def frame_image(dataset: Path, cam_id: str, frame_stem: str) -> Path:
     return matches[0]
 
 
+# For one camera, gets each visible person's true floor position and their box bottom-
+# center.
+# Returns: (floor points, box-bottom pixels).
 def visible_ground_points(people: list[dict], view_num: int) -> tuple[np.ndarray, np.ndarray]:
     """Return ground positions and box bottom-centers for one camera view.
 
@@ -95,12 +109,17 @@ def visible_ground_points(people: list[dict], view_num: int) -> tuple[np.ndarray
     return np.asarray(world, dtype=np.float64), np.asarray(feet, dtype=np.float64)
 
 
+# How far in front of the camera each floor point is (positive = in front).
+# Returns: one depth per point.
 def camera_depth(R: np.ndarray, t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     """Return camera-frame Z for ground points. Positive is in front of the camera."""
     world = np.column_stack([xy, np.zeros(len(xy))])
     return (world @ R.T + t.ravel())[:, 2]
 
 
+# Projects floor points into the image and marks the ones behind the camera or far
+# outside the image.
+# Returns: (pixels, valid flags).
 def project_masked(
     H: np.ndarray,
     R: np.ndarray,
@@ -128,6 +147,8 @@ def project_masked(
     return uv, valid
 
 
+# Makes the lines of a 1 m floor grid.
+# Returns: a list of lines, each a list of floor points.
 def grid_polylines(x_min: float, x_max: float, y_min: float, y_max: float) -> list[np.ndarray]:
     """Sample a 1 m ground grid. Each item is an (N, 2) polyline in meters."""
     xs = np.arange(x_min, x_max + GRID_STEP_M * 0.5, GRID_STEP_M)
@@ -142,6 +163,8 @@ def grid_polylines(x_min: float, x_max: float, y_min: float, y_max: float) -> li
     return lines
 
 
+# Draws the visible pieces of a projected grid line on the image.
+# Returns: nothing; draws on the image.
 def draw_polyline(image: np.ndarray, uv: np.ndarray, valid: np.ndarray) -> None:
     """Draw each contiguous run of valid samples. A ground line is straight in the image."""
     segment: list[tuple[int, int]] = []
@@ -154,11 +177,15 @@ def draw_polyline(image: np.ndarray, uv: np.ndarray, valid: np.ndarray) -> None:
     _stroke(image, segment)
 
 
+# Draws one line piece with an outline so it shows on any background.
+# Returns: nothing.
 def _stroke(image: np.ndarray, segment: list[tuple[int, int]]) -> None:
     for start, end in zip(segment, segment[1:]):
         cv2.line(image, start, end, GRID_COLOR, 1, cv2.LINE_AA)
 
 
+# Draws green dots at box bottoms and red dots at projected true positions.
+# Returns: nothing; draws on the image.
 def draw_dots(image: np.ndarray, projected: np.ndarray, feet: np.ndarray) -> None:
     """Draw green box-bottom dots and red projected ground-truth dots."""
     for foot, point in zip(feet, projected):
@@ -168,6 +195,8 @@ def draw_dots(image: np.ndarray, projected: np.ndarray, feet: np.ndarray) -> Non
         cv2.circle(image, red, 3, RED, -1, cv2.LINE_AA)
 
 
+# Writes a short white label in the top-left corner.
+# Returns: nothing.
 def draw_label(image: np.ndarray, lines: list[str]) -> None:
     """Put a short white label in the top-left corner."""
     y = 32
@@ -180,6 +209,8 @@ def draw_label(image: np.ndarray, lines: list[str]) -> None:
         y += 30
 
 
+# Distance in pixels between each projected position and its box bottom.
+# Returns: one distance per person.
 def pixel_errors(projected: np.ndarray, feet: np.ndarray) -> np.ndarray:
     """Return the distance in pixels between each projected point and box bottom."""
     if len(projected) == 0:
@@ -187,6 +218,8 @@ def pixel_errors(projected: np.ndarray, feet: np.ndarray) -> np.ndarray:
     return np.linalg.norm(projected - feet, axis=1)
 
 
+# Prints the error table per camera and flags cameras with large errors.
+# Returns: nothing.
 def print_summary(rows: list[dict[str, float | str | int]]) -> None:
     """Print the per-camera error table and flag large mean errors."""
     print()
@@ -207,6 +240,8 @@ def print_summary(rows: list[dict[str, float | str | int]]) -> None:
         print("No camera was flagged.")
 
 
+# Makes and saves one overlay picture per camera and prints the projection errors.
+# Returns: nothing.
 def main() -> None:
     """Save one overlay per camera and print projection errors."""
     dataset = resolve_dataset_root(DATA_ROOT)

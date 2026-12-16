@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_tracks.py: scores every tracker output for one camera.
+# For each track CSV it checks the file, matches tracks to true people on the floor
+# (within 0.5 m), prints recall, precision, ID switches and MOTA, saves the track-to-
+# person link (idmap_*.csv) and an overlay picture of one frame.
+# ============================================================================
 """Score every track CSV of one camera against ground-truth feet.
 
 Validates format, projects box bottoms with H*, applies a boundary don't-care
@@ -57,6 +63,8 @@ OVERLAY_FRAME_IDX = 100
 NO_PERSON_MODEL = "yolo11x_deepsort"
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -76,6 +84,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Gives each track ID its own fixed bright colour.
+# Returns: a (B, G, R) colour.
 def _color(track_id: int) -> tuple[int, int, int]:
     """A stable, bright BGR color per track ID."""
     hue = (int(track_id) * 37) % 180
@@ -83,6 +93,9 @@ def _color(track_id: int) -> tuple[int, int, int]:
     return int(pixel[0]), int(pixel[1]), int(pixel[2])
 
 
+# Draws true boxes in thin white and predicted boxes in colour with their track ID, then
+# saves the picture.
+# Returns: nothing; writes an image.
 def draw_overlay(
     image_path: str, tracks: pd.DataFrame, gt: pd.DataFrame, title: str, path: Path
 ) -> None:
@@ -129,6 +142,9 @@ def draw_overlay(
         raise OSError(f"Could not write {path}")
 
 
+# Prints where 'no person' feet sit across the floor and how many fall in the don't-care
+# band near the edge.
+# Returns: nothing.
 def _print_no_person_edge(
     name: str,
     feet: pd.DataFrame,
@@ -157,6 +173,9 @@ def _print_no_person_edge(
     )
 
 
+# Runs the checks and scores for every track file of the camera and saves the idmaps and
+# overlays.
+# Returns: nothing.
 def main() -> None:
     args = parse_args()
     cam_id = normalize_cam_id(args.cam)

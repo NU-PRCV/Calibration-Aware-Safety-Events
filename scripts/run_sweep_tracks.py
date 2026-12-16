@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep_tracks.py: calibration noise on top of real tracks.
+# Adds click noise to the homography while using the real detector + tracker outputs
+# (and the oracle of true boxes), to see whether perception and calibration errors add
+# up. Reports relative F1 = F1 with noise / F1 without. Saves progress as it goes so a
+# stopped run can resume.
+# ============================================================================
 """Calibration-noise sweep on predicted C1 tracks (and an oracle of GT boxes).
 
 Projects detector/tracker box bottoms through the estimated homography. The
@@ -90,6 +97,9 @@ _GT_PROXIMITY_TRACKS: pd.DataFrame | None = None
 _MODEL_FEET: dict[str, pd.DataFrame] | None = None
 
 
+# Runs once in each parallel worker: stores the shared inputs (tracks, answer key,
+# settings) so they are not copied for every job.
+# Returns: nothing.
 def _init_worker(
     cam_id: str,
     cfg: dict[str, Any],
@@ -115,6 +125,9 @@ def _init_worker(
     _MODEL_FEET = model_feet
 
 
+# Lists every (model, noise level, seed). At zero noise only seed 0 is run, since every
+# seed gives the same result.
+# Returns: a list of jobs.
 def _jobs(models: list[str]) -> list[tuple[str, float, int]]:
     """All (model, eps, seed) jobs. eps=0 is deterministic, so only seed 0 is computed."""
     jobs: list[tuple[str, float, int]] = []
@@ -126,6 +139,8 @@ def _jobs(models: list[str]) -> list[tuple[str, float, int]]:
     return jobs
 
 
+# Copies the zero-noise result to every seed so the table is complete.
+# Returns: the expanded list of rows.
 def _expand_eps0_rows(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Replicate each eps=0 seed-0 row across seeds 0..N-1 (identical H)."""
     expanded: list[dict[str, Any]] = []
@@ -142,6 +157,8 @@ def _expand_eps0_rows(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return expanded
 
 
+# Reads already-finished trials from a previous run so they are not redone.
+# Returns: a dict of (model, noise, seed) -> result.
 def _load_completed(path: Path) -> dict[tuple[str, float, int], dict[str, Any]]:
     """Resume map of completed (model, eps, seed) → row. eps=0 keeps only seed 0."""
     if not path.is_file():
@@ -160,6 +177,8 @@ def _load_completed(path: Path) -> dict[tuple[str, float, int], dict[str, Any]]:
     return done
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -170,6 +189,8 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Saves the results so far, so a killed run can resume.
+# Returns: nothing.
 def _checkpoint(path: Path, results: list[dict[str, Any]]) -> None:
     """Write the expanded trial table so a killed run can resume."""
     frame = pd.DataFrame(_expand_eps0_rows(results))
@@ -178,6 +199,8 @@ def _checkpoint(path: Path, results: list[dict[str, Any]]) -> None:
     frame.to_csv(path, index=False, float_format="%.6f")
 
 
+# Turns boxes into foot pixels (bottom-centre) with time and person ID.
+# Returns: a table.
 def _feet_from_boxes(boxes: pd.DataFrame) -> pd.DataFrame:
     """Boxes with person_id → time, person_id, and bottom-center pixel."""
     needed = ["time_sec", "person_id", "xmin", "xmax", "ymax"]
@@ -196,6 +219,8 @@ def _feet_from_boxes(boxes: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+# Uses the true boxes as a perfect tracker's output.
+# Returns: a feet table.
 def prepare_oracle_feet(annotations: pd.DataFrame) -> pd.DataFrame:
     """Visible GT boxes as an oracle track table (person_id already correct)."""
     visible = annotations.loc[annotations["visible"]].copy()
@@ -218,6 +243,8 @@ def prepare_oracle_feet(annotations: pd.DataFrame) -> pd.DataFrame:
     return _feet_from_boxes(boxes)
 
 
+# Applies the track-to-person link to a model's tracks and keeps the foot pixels.
+# Returns: (feet table, rows dropped).
 def prepare_model_feet(tracks: pd.DataFrame, idmap: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Apply the fixed H*-based idmap and keep bottom-center pixels."""
     validate_tracks(tracks)
@@ -225,6 +252,8 @@ def prepare_model_feet(tracks: pd.DataFrame, idmap: pd.DataFrame) -> tuple[pd.Da
     return _feet_from_boxes(relabeled), dropped
 
 
+# One run: noisy homography, put the model's feet on the floor, run alarms, score them.
+# Returns: a dict of results.
 def run_trial_tracks(
     model: str,
     eps_px: float,
@@ -280,6 +309,8 @@ def run_trial_tracks(
     return result
 
 
+# Runs one job (one trial) inside a parallel worker.
+# Returns: that trial's results.
 def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     model, eps_px, seed = job
     assert _MODEL_FEET is not None and _CFG is not None
@@ -300,6 +331,8 @@ def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     )
 
 
+# Runs every job in parallel with checkpoints.
+# Returns: a list of result dicts.
 def _run_sweep(
     models: list[str],
     cam_id: str,
@@ -379,11 +412,16 @@ def _run_sweep(
     return list(completed.values())
 
 
+# Gets one result column for one model and noise level.
+# Returns: an array of values.
 def _group_values(frame: pd.DataFrame, model: str, eps_px: float, column: str) -> np.ndarray:
     mask = (frame["model"] == model) & np.isclose(frame["eps_px"], eps_px)
     return frame.loc[mask, column].to_numpy(dtype=float)
 
 
+# Mean F1 and relative F1 (mean at this noise / mean at zero noise) per model and noise
+# level.
+# Returns: a table.
 def _mean_f1_table(frame: pd.DataFrame, models: list[str]) -> pd.DataFrame:
     """Mean F1 and relative F1 = mean(eps) / mean(eps=0) per model and noise."""
     rows: list[dict[str, Any]] = []
@@ -411,6 +449,8 @@ def _mean_f1_table(frame: pd.DataFrame, models: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# Prints the mean and relative F1 table.
+# Returns: nothing.
 def _print_summary(summary: pd.DataFrame, models: list[str]) -> None:
     print(f"\n{N_TRIALS} trials at each eps, seeds {SEEDS[0]}..{SEEDS[-1]}")
     for model in models:
@@ -436,6 +476,8 @@ def _print_summary(summary: pd.DataFrame, models: list[str]) -> None:
                 )
 
 
+# Checks that the zero-noise F1 matches run_events_on_tracks' results.
+# Returns: True if it passes.
 def _sanity_check_eps0(frame: pd.DataFrame, reference: pd.DataFrame, models: list[str]) -> bool:
     """eps=0 F1 must match events_on_tracks_C1.csv (saved to 4 decimals)."""
     print("\nSanity check: eps=0 F1 vs events_on_tracks_C1.csv")
@@ -472,6 +514,8 @@ def _sanity_check_eps0(frame: pd.DataFrame, reference: pd.DataFrame, models: lis
     return ok
 
 
+# Gets the perfect-tracks F1 curve to draw as a dashed reference.
+# Returns: an array.
 def _gt_reference_curve(gt_frame: pd.DataFrame, event_type: str) -> np.ndarray:
     means = []
     for eps_px in EPS_PX:
@@ -482,6 +526,9 @@ def _gt_reference_curve(gt_frame: pd.DataFrame, event_type: str) -> np.ndarray:
     return np.asarray(means, dtype=float)
 
 
+# Plots F1 (or relative F1) against click noise for each model, with perfect tracks
+# dashed.
+# Returns: nothing; saves the figure.
 def _plot_f1_vs_eps(
     summary: pd.DataFrame,
     models: list[str],
@@ -543,6 +590,9 @@ def _plot_f1_vs_eps(
     print(f"Saved {path.name}")
 
 
+# Puts the results columns in a readable order (settings first, then scores, then
+# errors).
+# Returns: the ordered column names.
 def _column_order(columns: list[str]) -> list[str]:
     ordered = ["model", "eps_px", "seed"]
     for scoring in SCORING_KINDS:
@@ -556,6 +606,8 @@ def _column_order(columns: list[str]) -> list[str]:
     return ordered
 
 
+# Loads the oracle and the four detector + tracker outputs, already linked to people.
+# Returns: a dict of model name -> feet table.
 def _load_models(
     tracks_dir: Path, cam_id: str, annotations: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
@@ -578,6 +630,9 @@ def _load_models(
     return model_feet
 
 
+# Loads everything, runs or resumes the sweep, checks zero noise, saves results and
+# plots.
+# Returns: nothing.
 def main() -> None:
     args = _parse_args()
     cfg = load_event_config(project_root() / "configs" / "events.yaml")

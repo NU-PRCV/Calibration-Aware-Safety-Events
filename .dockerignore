@@ -1,0 +1,13 @@
+# Keep the build context small: only what the Dockerfile copies.
+*
+!requirements-app.txt
+!app/
+!src/
+!configs/
+!outputs/gt_events_C1.csv
+!outputs/gt_events_C6.csv
+!results/tracks/
+!deploy_data/
+**/__pycache__/
+**/*.pyc
+**/.DS_Store

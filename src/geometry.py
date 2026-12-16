@@ -1,3 +1,9 @@
+# ============================================================================
+# geometry.py: all the homography maths.
+# It loads each camera's lens (K), rotation (R) and position (t), builds the true
+# homography H* from them, converts points between pixels and floor meters, and
+# estimates homographies from clicked points with normalized DLT or RANSAC.
+# ============================================================================
 """Homography estimation and ground-plane projection."""
 
 from __future__ import annotations
@@ -12,6 +18,9 @@ import numpy as np
 from src.data import CAMERA_TO_CALIB, normalize_cam_id, resolve_dataset_root
 
 
+# Reads one value from an OpenCV calibration XML file, whether it is stored as a matrix
+# or a plain list of numbers.
+# Returns: a NumPy array.
 def _read_opencv_node(node: cv2.FileNode) -> np.ndarray:
     """Read an OpenCV XML node that is either a matrix or a sequence of reals."""
     if node.empty():
@@ -25,6 +34,9 @@ def _read_opencv_node(node: cv2.FileNode) -> np.ndarray:
     return np.asarray(matrix, dtype=np.float64)
 
 
+# Opens an OpenCV XML calibration file and reads the named entries (e.g. camera_matrix,
+# rvec, tvec).
+# Returns: a dict of name -> NumPy array.
 def _read_opencv_xml(path: Path, keys: tuple[str, ...]) -> dict[str, np.ndarray]:
     """Load named nodes from an OpenCV XML file."""
     if not path.is_file():
@@ -44,6 +56,9 @@ def _read_opencv_xml(path: Path, keys: tuple[str, ...]) -> dict[str, np.ndarray]
         storage.release()
 
 
+# Rescales a homography so its bottom-right number is 1 (a homography means the same
+# thing at any scale).
+# Returns: the rescaled 3 x 3 matrix.
 def _normalize_homography(H: np.ndarray) -> np.ndarray:
     """Scale a 3x3 homography so that H[2, 2] is 1."""
     matrix = np.asarray(H, dtype=np.float64)
@@ -55,6 +70,9 @@ def _normalize_homography(H: np.ndarray) -> np.ndarray:
     return matrix / scale
 
 
+# Loads one camera's lens matrix K, rotation R (converted from rvec with Rodrigues) and
+# position t (converted from cm to meters).
+# Returns: (K, R, t).
 def load_camera_calibration(
     root: str | Path,
     cam_id: str | int,
@@ -89,6 +107,9 @@ def load_camera_calibration(
     return K, np.asarray(R, dtype=np.float64), t
 
 
+# Builds the true homography H* = K [r1 r2 t] for points on the floor (Z = 0). The third
+# rotation column r3 drops out because Z is 0.
+# Returns: H* as a 3 x 3 matrix that maps floor meters -> image pixels.
 def ground_homography(K: np.ndarray, R: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Build H_world_to_img for the Z = 0 ground plane.
 
@@ -103,12 +124,17 @@ def ground_homography(K: np.ndarray, R: np.ndarray, t: np.ndarray) -> np.ndarray
     return _normalize_homography(intrinsics @ pose)
 
 
+# Flips a floor-to-image homography into an image-to-floor one.
+# Returns: the inverse 3 x 3 matrix (pixels -> meters), scaled so H[2, 2] = 1.
 def invert_homography(H_world_to_img: np.ndarray) -> np.ndarray:
     """Return H_img_to_world, the inverse of H_world_to_img, with H[2, 2] = 1."""
     inverse = np.linalg.inv(np.asarray(H_world_to_img, dtype=np.float64))
     return _normalize_homography(inverse)
 
 
+# Pushes points through any 3 x 3 homography: add the extra 1, multiply, then divide by
+# w (this division is what creates perspective).
+# Returns: the mapped points, shape (N, 2).
 def apply_homography(H: np.ndarray, points: np.ndarray) -> np.ndarray:
     """Map (N, 2) points through a 3x3 homography.
 
@@ -129,6 +155,8 @@ def apply_homography(H: np.ndarray, points: np.ndarray) -> np.ndarray:
     return mapped[:, :2] / scale[:, None]
 
 
+# Converts floor positions in meters into image pixels.
+# Returns: pixel coordinates (u, v), shape (N, 2).
 def world_to_image(H: np.ndarray, XY: np.ndarray) -> np.ndarray:
     """Project ground-plane points to image pixels.
 
@@ -138,6 +166,8 @@ def world_to_image(H: np.ndarray, XY: np.ndarray) -> np.ndarray:
     return apply_homography(H, XY)
 
 
+# Converts image pixels (e.g. foot points) into floor positions.
+# Returns: floor coordinates (X, Y) in meters, shape (N, 2).
 def image_to_world(H: np.ndarray, uv: np.ndarray) -> np.ndarray:
     """Project image pixels onto the ground plane.
 
@@ -147,6 +177,10 @@ def image_to_world(H: np.ndarray, uv: np.ndarray) -> np.ndarray:
     return apply_homography(H, uv)
 
 
+# Hartley normalization: shifts the points so their average is at (0, 0) and scales them
+# so their average distance is sqrt(2). This keeps the equation numbers a similar size
+# and the maths stable.
+# Returns: (normalized points, the 3 x 3 transform used, so it can be undone later).
 def _similarity_normalize(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Hartley normalization: centroid at the origin, mean distance sqrt(2).
 
@@ -173,6 +207,10 @@ def _similarity_normalize(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return centered * scale, transform
 
 
+# Our homography estimator. Normalizes both point sets, builds 2 equation rows per
+# point, solves them with SVD (the direction with the smallest singular value), then
+# undoes the normalization. With more than 4 points it gives the least-squares best fit.
+# Returns: the estimated 3 x 3 homography (src -> dst).
 def normalized_dlt(src_pts: np.ndarray, dst_pts: np.ndarray) -> np.ndarray:
     """Estimate a homography with the normalized direct linear transform.
 
@@ -213,6 +251,9 @@ def normalized_dlt(src_pts: np.ndarray, dst_pts: np.ndarray) -> np.ndarray:
     return _normalize_homography(homography)
 
 
+# For each calibration point, predicts where its floor position should appear in the
+# image and measures how far that is from the actual click.
+# Returns: one pixel distance per point.
 def transfer_errors_px(
     H_img_to_world: np.ndarray,
     pixels: np.ndarray,
@@ -228,6 +269,9 @@ def transfer_errors_px(
     return np.linalg.norm(predicted - np.asarray(pixels, dtype=np.float64), axis=1)
 
 
+# Estimates how many meters on the floor one pixel covers around the given image points
+# (larger far from the camera).
+# Returns: the median meters-per-pixel as a float.
 def median_meters_per_pixel(H_img_to_world: np.ndarray, pixels: np.ndarray) -> float:
     """Median local ground scale (m / px) at the given image points.
 
@@ -250,6 +294,12 @@ def median_meters_per_pixel(H_img_to_world: np.ndarray, pixels: np.ndarray) -> f
     return float(np.median(np.asarray(scales, dtype=np.float64)))
 
 
+# RANSAC that tries every group of 4 points. Each group builds a homography and counts
+# how many points agree within threshold_px. The group with the most agreeing points
+# wins, the disagreeing points are dropped, and the homography is refitted with least
+# squares on all agreeing points.
+# Returns: a dict with the final homography 'H', the 'inlier_mask' (True = trusted
+# click), the number of inliers and each point's transfer error in pixels.
 def ransac_homography_exhaustive(
     pixels: np.ndarray,
     world_pts: np.ndarray,

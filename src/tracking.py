@@ -1,3 +1,10 @@
+# ============================================================================
+# tracking.py: detection and tracking helpers.
+# It lists the annotated frames, wraps ByteTrack and DeepSORT behind one interface,
+# turns boxes into foot points and floor positions, matches predicted tracks to the true
+# people, and computes tracking scores (recall, precision, ID switches, MOTA) and the
+# perception error diagnostics.
+# ============================================================================
 """Person detection and tracking on the annotated WILDTRACK frames.
 
 The detectors and trackers are off-the-shelf. This module only keeps their
@@ -96,6 +103,8 @@ _H_IMG_TO_WORLD: dict[str, np.ndarray] = {}
 # ---------------------------------------------------------------------------
 
 
+# Lists the 400 annotated frames of one camera in time order, with their image paths.
+# Returns: a table (frame_idx, frame_number, time_sec, image path).
 def annotated_frames(root: str | Path, cam_id: str | int) -> pd.DataFrame:
     """List the annotated frames of one camera, in time order.
 
@@ -139,6 +148,8 @@ def annotated_frames(root: str | Path, cam_id: str | int) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 
+# Turns one frame's YOLO boxes and confidence scores into rows for the detections CSV.
+# Returns: a list of row dicts.
 def detection_rows(
     frame: dict[str, Any] | pd.Series, xyxy: np.ndarray, scores: np.ndarray
 ) -> list[dict[str, Any]]:
@@ -162,12 +173,16 @@ def detection_rows(
     ]
 
 
+# Safety check: stops with a clear error if a table is missing required columns.
+# Returns: nothing.
 def _check_columns(table: pd.DataFrame, columns: list[str], what: str) -> None:
     missing = [column for column in columns if column not in table.columns]
     if missing:
         raise ValueError(f"{what} is missing columns: {missing}")
 
 
+# Checks that no box is empty, upside down or far outside the image.
+# Returns: nothing; raises an error if a box is bad.
 def validate_boxes(
     table: pd.DataFrame, width: int = 1920, height: int = 1080, tol: float = 2.0
 ) -> None:
@@ -190,6 +205,8 @@ def validate_boxes(
         )
 
 
+# Checks a tracks table before saving it or passing it to the alarm code.
+# Returns: nothing; raises an error if something is wrong.
 def validate_tracks(tracks: pd.DataFrame, width: int = 1920, height: int = 1080) -> None:
     """Check a tracks table before it is saved or handed to the event code."""
     _check_columns(tracks, TRACK_COLUMNS, "tracks")
@@ -201,6 +218,8 @@ def validate_tracks(tracks: pd.DataFrame, width: int = 1920, height: int = 1080)
         raise ValueError("score must lie in [0, 1]")
 
 
+# Sorts a table by frame then track and saves it with a fixed column order.
+# Returns: the path of the saved file.
 def save_csv(table: pd.DataFrame, columns: list[str], path: str | Path) -> Path:
     """Sort by frame, then track, and write with a fixed column order."""
     output = Path(path)
@@ -216,9 +235,13 @@ def save_csv(table: pd.DataFrame, columns: list[str], path: str | Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+# The common shape every tracker follows: give it one frame's boxes, get back the
+# confirmed tracks in that frame.
 class Tracker(Protocol):
     """One frame in, the confirmed tracks seen in that frame out."""
 
+    # Processes one frame.
+    # Returns: a list of (track_id, box, score) for tracks matched in this frame.
     def update(
         self, boxes: np.ndarray, scores: np.ndarray, image_path: str
     ) -> list[tuple[int, np.ndarray, float]]:
@@ -226,6 +249,8 @@ class Tracker(Protocol):
         ...
 
 
+# ByteTrack (supervision package). Matches by motion and box overlap only, and uses low-
+# confidence boxes in a second round.
 class ByteTrackTracker:
     """ByteTrack from the supervision package. Uses boxes and scores only.
 
@@ -233,6 +258,9 @@ class ByteTrackTracker:
     should receive every detection down to the detector's low threshold.
     """
 
+    # Sets up ByteTrack: frame rate, how long a lost track is kept, the score needed to
+    # start a track, and how many frames before a track counts.
+    # Returns: nothing.
     def __init__(
         self,
         fps: float = ANNOTATED_FPS,
@@ -258,6 +286,8 @@ class ByteTrackTracker:
             kwargs["minimum_consecutive_frames"] = int(minimum_consecutive_frames)
         self._tracker = sv.ByteTrack(**kwargs)
 
+    # Feeds one frame's boxes to ByteTrack.
+    # Returns: a list of (track_id, box, score).
     def update(
         self, boxes: np.ndarray, scores: np.ndarray, image_path: str
     ) -> list[tuple[int, np.ndarray, float]]:
@@ -275,6 +305,8 @@ class ByteTrackTracker:
         ]
 
 
+# DeepSORT (deep_sort_realtime package). Adds an appearance description of each person
+# (MobileNet) to help re-identify them.
 class DeepSortTracker:
     """DeepSORT from deep_sort_realtime. Adds an appearance embedding per box.
 
@@ -283,6 +315,9 @@ class DeepSortTracker:
     to a detection in this frame are returned, with that detection's box.
     """
 
+    # Sets up DeepSORT: frame rate, how long a lost track is kept, frames needed to
+    # confirm a track, minimum box score, GPU use.
+    # Returns: nothing.
     def __init__(
         self,
         fps: float = ANNOTATED_FPS,
@@ -312,6 +347,8 @@ class DeepSortTracker:
             embedder_gpu=use_gpu,
         )
 
+    # Feeds one frame's boxes and image to DeepSORT.
+    # Returns: a list of (track_id, box, score).
     def update(
         self, boxes: np.ndarray, scores: np.ndarray, image_path: str
     ) -> list[tuple[int, np.ndarray, float]]:
@@ -351,6 +388,8 @@ TRACKERS = {
 }
 
 
+# Builds a tracker from its name, 'bytetrack' or 'deepsort'.
+# Returns: the tracker object.
 def make_tracker(name: str, **kwargs: Any) -> Tracker:
     """Build a tracker by name: 'bytetrack' or 'deepsort'."""
     key = name.lower()
@@ -359,6 +398,8 @@ def make_tracker(name: str, **kwargs: Any) -> Tracker:
     return TRACKERS[key](**kwargs)
 
 
+# Feeds every annotated frame, in order and including empty frames, to one tracker.
+# Returns: the tracks table (frame, track_id, box, score).
 def run_tracker(detections: pd.DataFrame, frames: pd.DataFrame, tracker: Tracker) -> pd.DataFrame:
     """Feed every annotated frame, in order, to one tracker.
 
@@ -398,6 +439,8 @@ def run_tracker(detections: pd.DataFrame, frames: pd.DataFrame, tracker: Tracker
 # ---------------------------------------------------------------------------
 
 
+# Gets the true image-to-floor homography (the inverse of H*) for a camera.
+# Returns: the 3 x 3 matrix.
 def _h_img_to_world(cam_id: str | int) -> np.ndarray:
     """Ground-truth image-to-world homography, the inverse of H*."""
     name = normalize_cam_id(cam_id)
@@ -412,6 +455,9 @@ def _h_img_to_world(cam_id: str | int) -> np.ndarray:
     return homography
 
 
+# Gets each row's foot pixel: the bottom-center of the box, or a stored foot point if
+# there is one.
+# Returns: an (N, 2) array of (u, v).
 def foot_pixels(table: pd.DataFrame) -> np.ndarray:
     """Foot pixel (u, v) of every row, shape (N, 2).
 
@@ -431,6 +477,9 @@ def foot_pixels(table: pd.DataFrame) -> np.ndarray:
     return np.column_stack([u, v])
 
 
+# Pose version of the foot point: the midpoint of the two ankles when both are confident
+# enough, otherwise the box bottom-center.
+# Returns: (foot pixels, where each came from: 'ankles' or 'box').
 def pose_foot_points(
     boxes: np.ndarray,
     keypoints_xy: np.ndarray | None,
@@ -465,6 +514,9 @@ def pose_foot_points(
     return feet, source
 
 
+# Copies each detection's foot point onto the track row made from it (trackers only pass
+# boxes through).
+# Returns: the tracks table with foot point columns added.
 def attach_foot_points(
     tracks: pd.DataFrame, detections: pd.DataFrame, min_iou: float = FOOT_LINK_IOU
 ) -> pd.DataFrame:
@@ -500,6 +552,8 @@ def attach_foot_points(
     return out
 
 
+# Puts each foot pixel through the homography to get the floor position.
+# Returns: the table with X_m and Y_m columns added.
 def foot_points_world(tracks: pd.DataFrame, cam_id: str | int) -> pd.DataFrame:
     """Project each row's foot pixel onto the ground plane.
 
@@ -523,6 +577,8 @@ def foot_points_world(tracks: pd.DataFrame, cam_id: str | int) -> pd.DataFrame:
     return out
 
 
+# Gives the annotated floor rectangle, optionally shrunk by a margin.
+# Returns: (xmin, xmax, ymin, ymax) in meters.
 def ground_area_bounds(margin_m: float = 0.0) -> tuple[float, float, float, float]:
     """Return (xmin, xmax, ymin, ymax) of the ground rectangle after an inset.
 
@@ -542,6 +598,8 @@ def ground_area_bounds(margin_m: float = 0.0) -> tuple[float, float, float, floa
     return xmin, xmax, ymin, ymax
 
 
+# Checks which floor points are inside that rectangle.
+# Returns: True/False per point.
 def in_ground_area(x_m: np.ndarray, y_m: np.ndarray, margin_m: float = 0.0) -> np.ndarray:
     """True where (X, Y) lies inside the (possibly inset) ground rectangle.
 
@@ -554,6 +612,8 @@ def in_ground_area(x_m: np.ndarray, y_m: np.ndarray, margin_m: float = 0.0) -> n
     return (x >= xmin) & (x <= xmax) & (y >= ymin) & (y <= ymax)
 
 
+# Removes predicted rows whose feet land outside the annotated floor area.
+# Returns: (filtered table, number of rows removed).
 def drop_outside_ground_area(tracks: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Drop predicted rows whose foot point is outside the annotated ground area.
 
@@ -568,6 +628,8 @@ def drop_outside_ground_area(tracks: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return tracks.loc[keep].reset_index(drop=True), int((~keep).sum())
 
 
+# Box overlap (IoU) between every box in a and every box in b.
+# Returns: an (N, M) table of values from 0 to 1.
 def box_iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """IoU matrix between boxes a (N, 4) and b (M, 4), both xyxy."""
     a = np.asarray(a, dtype=np.float64).reshape(-1, 4)
@@ -583,6 +645,8 @@ def box_iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
 
 
+# Pairs predicted and true boxes in one frame by overlap (Hungarian, one to one).
+# Returns: a list of (predicted index, true index) pairs.
 def match_frame(
     pred_boxes: np.ndarray, gt_boxes: np.ndarray, iou_threshold: float = 0.5
 ) -> list[tuple[int, int]]:
@@ -600,6 +664,9 @@ def match_frame(
     return [(int(r), int(c)) for r, c in zip(rows, cols) if iou[r, c] >= iou_threshold]
 
 
+# Pairs predicted and true feet in one frame by floor distance, within max_dist_m
+# (Hungarian, one to one).
+# Returns: a list of (predicted index, true index) pairs.
 def match_frame_ground(
     pred_xy: np.ndarray,
     gt_xy: np.ndarray,
@@ -621,6 +688,8 @@ def match_frame_ground(
     return [(int(r), int(c)) for r, c in zip(rows, cols) if distance[r, c] <= max_dist_m]
 
 
+# Pulls the visible true boxes out of the annotations table.
+# Returns: one row per person per frame with their box.
 def gt_boxes(annotations: pd.DataFrame) -> pd.DataFrame:
     """Visible ground-truth boxes from load_annotations, one row per person and frame."""
     _check_columns(
@@ -634,6 +703,8 @@ def gt_boxes(annotations: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+# Pulls the visible true floor positions out of the annotations table.
+# Returns: one row per person per frame with X_m, Y_m.
 def gt_positions(annotations: pd.DataFrame) -> pd.DataFrame:
     """Visible ground-truth feet from load_annotations, in meters.
 
@@ -644,6 +715,8 @@ def gt_positions(annotations: pd.DataFrame) -> pd.DataFrame:
     return visible.loc[:, ["frame_idx", "person_id", "X_m", "Y_m"]].reset_index(drop=True)
 
 
+# Matches every frame by box overlap.
+# Returns: one row per matched (track, person, frame).
 def match_tracks_to_gt(
     tracks: pd.DataFrame, gt: pd.DataFrame, iou_threshold: float = 0.5
 ) -> pd.DataFrame:
@@ -673,6 +746,8 @@ def match_tracks_to_gt(
     return pd.DataFrame(rows, columns=["frame_idx", "track_id", "person_id", "iou"])
 
 
+# Matches every frame by foot position on the floor (the matching the project uses).
+# Returns: one row per matched (track, person, frame).
 def match_tracks_ground(
     tracks: pd.DataFrame,
     gt: pd.DataFrame,
@@ -706,6 +781,8 @@ def match_tracks_ground(
     return pd.DataFrame(rows, columns=["frame_idx", "track_id", "person_id", "distance_m"])
 
 
+# Counts ID switches: times a person's matched track ID changes from the last one.
+# Returns: the count.
 def count_id_switches(matches: pd.DataFrame) -> int:
     """CLEAR-MOT ID switches: a person's matched track_id differs from the last one.
 
@@ -719,6 +796,9 @@ def count_id_switches(matches: pd.DataFrame) -> int:
     return switches
 
 
+# Majority vote: links each track to the true person it matched most often, with its
+# purity. Tracks that never matched get a negative ID.
+# Returns: a table (track_id, person_id, purity, ...).
 def track_to_person_map(matches: pd.DataFrame, tracks: pd.DataFrame) -> pd.DataFrame:
     """For each track, the ground-truth person it matched most often.
 
@@ -748,6 +828,9 @@ def track_to_person_map(matches: pd.DataFrame, tracks: pd.DataFrame) -> pd.DataF
     return table[["track_id", "person_id", "matched_frames", "track_frames", "purity"]]
 
 
+# Writes the linked person ID onto every track row (unmatched tracks get -track_id). If
+# two rows in one frame would get the same person, the higher-score row is kept.
+# Returns: (relabelled tracks, number of rows dropped).
 def relabel_tracks(tracks: pd.DataFrame, idmap: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Return tracks with a person_id on every row.
 
@@ -775,6 +858,8 @@ def relabel_tracks(tracks: pd.DataFrame, idmap: pd.DataFrame) -> tuple[pd.DataFr
     return kept, dropped
 
 
+# Shared code that turns matches into detection and identity scores.
+# Returns: a dict of scores.
 def _summary_from_matches(
     tracks: pd.DataFrame,
     gt: pd.DataFrame,
@@ -811,6 +896,8 @@ def _summary_from_matches(
     }
 
 
+# Tracking scores using box-overlap matching.
+# Returns: a dict (recall, precision, ID switches, MOTA, ...).
 def tracking_summary(
     tracks: pd.DataFrame, gt: pd.DataFrame, iou_threshold: float = 0.5
 ) -> dict[str, Any]:
@@ -823,6 +910,9 @@ def tracking_summary(
     return _summary_from_matches(tracks, gt, matches, "iou", "mean_iou")
 
 
+# Applies the 'don't care' band near the floor edge (people there may be unlabelled)
+# after matching.
+# Returns: a dict of scores.
 def _ground_summary_with_margin(
     tracks: pd.DataFrame,
     gt: pd.DataFrame,
@@ -890,6 +980,9 @@ def _ground_summary_with_margin(
     }
 
 
+# Tracking scores using floor-distance matching within max_dist_m (the version in the
+# report).
+# Returns: a dict (recall, precision, ID switches, MOTA, ...).
 def tracking_summary_ground(
     tracks: pd.DataFrame,
     gt: pd.DataFrame,
@@ -914,6 +1007,8 @@ def tracking_summary_ground(
     return _ground_summary_with_margin(tracks, gt, matches, boundary_margin_m)
 
 
+# Finds the point on the floor directly under the camera.
+# Returns: (X, Y) in meters.
 def camera_ground_xy(cam_id: str | int) -> np.ndarray:
     """Camera center on the ground plane, in meters.
 
@@ -927,6 +1022,8 @@ def camera_ground_xy(cam_id: str | int) -> np.ndarray:
     return center[:2].copy()
 
 
+# For each predicted foot, the distance to the closest true person in the same frame.
+# Returns: one distance in meters per row.
 def nearest_gt_distance(tracks: pd.DataFrame, gt: pd.DataFrame) -> np.ndarray:
     """Distance from each predicted foot to the nearest ground-truth foot in that frame.
 
@@ -955,6 +1052,9 @@ def nearest_gt_distance(tracks: pd.DataFrame, gt: pd.DataFrame) -> np.ndarray:
     return distances
 
 
+# For each box, its biggest overlap with any other box in the same frame (a sign of
+# crowding).
+# Returns: one value per box.
 def max_frame_iou(boxes: pd.DataFrame, others: pd.DataFrame) -> np.ndarray:
     """Max IoU of each box with the other boxes in the same frame.
 
@@ -980,6 +1080,9 @@ def max_frame_iou(boxes: pd.DataFrame, others: pd.DataFrame) -> np.ndarray:
     return scores
 
 
+# Labels predicted feet that are far from every true person, with a reason: no_person,
+# foot_wrong, partial, cut_off or other. Other rows get an empty label.
+# Returns: a label per row.
 def classify_distant_feet(
     tracks: pd.DataFrame,
     gt_boxes: pd.DataFrame,
@@ -1021,6 +1124,9 @@ def classify_distant_feet(
     return labels
 
 
+# Labels why each missed true person was missed: not_detected (no box overlaps them) or
+# detected_foot_wrong (a box overlaps them, but its foot point landed too far away).
+# Returns: a table of missed people with a reason column.
 def classify_missed_people(
     pred_boxes: pd.DataFrame,
     gt: pd.DataFrame,
@@ -1055,6 +1161,9 @@ def classify_missed_people(
     return out
 
 
+# Splits each foot error into the part along the camera's line of sight and the part
+# sideways.
+# Returns: (along-view meters, sideways meters).
 def ground_error_components(
     pred_xy: np.ndarray,
     true_xy: np.ndarray,
@@ -1086,6 +1195,8 @@ def ground_error_components(
     return along, sideways
 
 
+# Floor coordinates of matched predicted and true feet.
+# Returns: (predicted (N, 2), true (N, 2)).
 def matched_foot_coordinates(
     tracks: pd.DataFrame,
     gt: pd.DataFrame,
@@ -1113,6 +1224,8 @@ def matched_foot_coordinates(
     return pred_xy, true_xy
 
 
+# Recall in distance bands from the camera (shows that far people are missed more).
+# Returns: a list of dicts, one per band.
 def recall_by_camera_distance(
     gt: pd.DataFrame,
     matches: pd.DataFrame,
@@ -1161,6 +1274,8 @@ def recall_by_camera_distance(
     return rows
 
 
+# Finds the track CSVs for one camera (tracks_<cam>_<detector>_<tracker>.csv).
+# Returns: their paths, one at a time.
 def iter_track_files(folder: str | Path, cam_id: str) -> Iterable[Path]:
     """Track CSVs for one camera, named tracks_<cam>_<detector>_<tracker>.csv.
 

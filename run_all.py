@@ -1,4 +1,14 @@
 #!/usr/bin/env python
+# ============================================================================
+# run_all.py: runs the whole project from start to finish, in order.
+# Each step runs one script from scripts/ (setup checks, zones and answer key,
+# calibration sweeps, perception, perception experiments, report figures). Each step's
+# output goes to outputs/logs/<step>.log, the terminal shows PASS or FAIL with the time
+# taken, and it stops at the first failure. Works on Windows, macOS and Linux; activate
+# the project environment first.
+# Most used: python run_all.py --skip-perception (reuses the saved YOLO and tracker
+# results in results/).
+# ============================================================================
 """Reproduce the full Calibration-Aware Safety Events pipeline in order.
 
 Cross-platform version of run_all.sh: works on Windows, macOS and Linux,
@@ -31,6 +41,10 @@ ROOT = Path(__file__).resolve().parent
 LOG_DIR = ROOT / "outputs" / "logs"
 
 
+# Reads the options: --skip-perception (do not rerun YOLO and the trackers), --resume
+# (keep finished sweep trials), --device (cpu, 0 for the first NVIDIA GPU, mps on a Mac)
+# and --dry-run (only list the steps).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -56,6 +70,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Builds the ordered list of steps, each a name plus the command that runs its script.
+# Leaves out the YOLO and tracker steps when --skip-perception is set.
+# Returns: a list of (step name, command) pairs.
 def build_steps(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
     """Return (step name, command) pairs in the same order as run_all.sh."""
     py = sys.executable
@@ -112,6 +129,8 @@ def build_steps(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
     return steps
 
 
+# Turns seconds into readable text like '45s', '3m 20s' or '1h 5m 0s'.
+# Returns: that string.
 def format_duration(seconds: float) -> str:
     s = int(round(seconds))
     if s < 60:
@@ -121,6 +140,9 @@ def format_duration(seconds: float) -> str:
     return f"{s // 3600}h {(s % 3600) // 60}m {s % 60}s"
 
 
+# Prints the final table: every step with PASS or FAIL and its time, the total, and
+# where the logs are.
+# Returns: nothing.
 def print_summary(results: list[tuple[str, str, float]], total: float, failed: bool) -> None:
     print()
     print("================ summary ================")
@@ -132,6 +154,9 @@ def print_summary(results: list[tuple[str, str, float]], total: float, failed: b
     print(f"logs: {LOG_DIR.relative_to(ROOT)}")
 
 
+# Reads the last few lines of a log file (shown when a step fails, so you can see the
+# error).
+# Returns: those lines as text (empty if the file cannot be read).
 def tail(path: Path, n: int = 20) -> str:
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -140,6 +165,9 @@ def tail(path: Path, n: int = 20) -> str:
     return "\n".join(lines[-n:])
 
 
+# Runs every step in order, saves each step's output to its log, prints PASS or FAIL as
+# it goes, and stops at the first failure.
+# Returns: 0 if everything passed, otherwise the failing step's error code.
 def main() -> int:
     args = parse_args()
     if args.device is None and sys.platform == "darwin":

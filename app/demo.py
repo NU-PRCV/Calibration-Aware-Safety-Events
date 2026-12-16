@@ -137,7 +137,7 @@ def cached_gt_events(cam_id: str) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=60)
 def cached_image(cam_id: str, frame_idx: int) -> np.ndarray:
     frames = cached_frames(cam_id)
     row = frames.loc[frames["frame_idx"] == int(frame_idx)]
@@ -674,28 +674,56 @@ def show_scores(
 # ---------------------------------------------------------------------------
 
 
+# Default value of every sidebar control. "Reset" puts all of them back.
+DEFAULTS: dict[str, Any] = {
+    "cam_id": "C1",
+    "track_label": "ground truth",
+    "n_points": 4,
+    "eps_px": 0.0,
+    "seed": 0,
+    "outlier_px": 0.0,
+    "estimator": "DLT",
+    "bump_axis": "none",
+    "bump_angle": 0.0,
+    "frame_slider": 0,
+    "playing": False,
+}
+
+
+# Runs when "Reset" is clicked, before the page redraws, so it can set every
+# control's stored value back to its default and stop playback.
+def reset_all() -> None:
+    for key, value in DEFAULTS.items():
+        st.session_state[key] = value
+    st.session_state.pop("_next_frame", None)
+
+
 def sidebar() -> dict[str, Any]:
+    for key, value in DEFAULTS.items():
+        st.session_state.setdefault(key, value)
     st.sidebar.header("Settings")
-    cam_id = st.sidebar.selectbox("Camera", ["C1", "C6"], index=0)
+    cam_id = st.sidebar.selectbox("Camera", ["C1", "C6"], key="cam_id")
 
     track_labels = ["ground truth"]
     if cam_id == "C1":
         track_labels.extend(PRED_TRACKS.keys())
-    track_label = st.sidebar.selectbox("Tracks", track_labels, index=0)
+    if st.session_state.track_label not in track_labels:
+        st.session_state.track_label = "ground truth"
+    track_label = st.sidebar.selectbox("Tracks", track_labels, key="track_label")
     track_source = "ground_truth" if track_label == "ground truth" else PRED_TRACKS[track_label]
     if cam_id == "C6" and track_source != "ground_truth":
         st.sidebar.warning("Predicted tracks are only available for C1.")
         track_source = "ground_truth"
 
     st.sidebar.subheader("Calibration")
-    n_points = st.sidebar.selectbox("Number of points", [4, 12], index=0)
-    eps_px = st.sidebar.slider("Click noise ε (px)", 0.0, 10.0, 0.0, 0.5)
-    seed = st.sidebar.number_input("Random seed", min_value=0, max_value=10_000, value=0, step=1)
-    outlier_px = st.sidebar.slider("One bad point (px)", 0.0, 50.0, 0.0, 1.0)
+    n_points = st.sidebar.selectbox("Number of points", [4, 12], key="n_points")
+    eps_px = st.sidebar.slider("Click noise ε (px)", 0.0, 10.0, step=0.5, key="eps_px")
+    seed = st.sidebar.number_input("Random seed", min_value=0, max_value=10_000, step=1, key="seed")
+    outlier_px = st.sidebar.slider("One bad point (px)", 0.0, 50.0, step=1.0, key="outlier_px")
     estimator = st.sidebar.selectbox(
         "Estimator",
         ["DLT", "RANSAC"],
-        index=0,
+        key="estimator",
         disabled=int(n_points) == 4,
         help="DLT uses every click (least squares). RANSAC finds and drops a bad click, "
         "which needs more than 4 points: with 4 there is nothing to check a click against.",
@@ -705,28 +733,23 @@ def sidebar() -> dict[str, Any]:
         estimator = "DLT"
 
     st.sidebar.subheader("Camera bump")
-    bump_axis = st.sidebar.selectbox("Axis", ["none", "pitch", "yaw", "roll"], index=0)
-    bump_angle = st.sidebar.slider("Angle (deg)", 0.0, 1.0, 0.0, 0.05)
+    bump_axis = st.sidebar.selectbox("Axis", ["none", "pitch", "yaw", "roll"], key="bump_axis")
+    bump_angle = st.sidebar.slider("Angle (deg)", 0.0, 1.0, step=0.05, key="bump_angle")
 
     st.sidebar.subheader("Frame")
     frames = cached_frames(cam_id)
     n_frames = int(frames["frame_idx"].max())
-    if "frame_idx" not in st.session_state:
-        st.session_state.frame_idx = 0
-    frame_idx = st.sidebar.slider(
-        "Frame",
-        0,
-        n_frames,
-        int(st.session_state.frame_idx),
-        1,
-    )
-    st.session_state.frame_idx = int(frame_idx)
+    # Play mode stores the next frame here; it is applied before the slider is drawn,
+    # because Streamlit does not allow changing a slider's value after it is drawn.
+    if "_next_frame" in st.session_state:
+        st.session_state.frame_slider = st.session_state.pop("_next_frame")
+    if st.session_state.frame_slider > n_frames:
+        st.session_state.frame_slider = 0
+    frame_idx = st.sidebar.slider("Frame", 0, n_frames, step=1, key="frame_slider")
 
     cols = st.sidebar.columns(2)
-    playing = cols[0].checkbox("Play", value=False)
-    if cols[1].button("Reset"):
-        st.session_state.frame_idx = 0
-        st.rerun()
+    playing = cols[0].checkbox("Play", key="playing")
+    cols[1].button("Reset", on_click=reset_all, help="Put every setting back to its default")
 
     return {
         "cam_id": normalize_cam_id(cam_id),
@@ -738,7 +761,7 @@ def sidebar() -> dict[str, Any]:
         "estimator": estimator,
         "bump_axis": bump_axis,
         "bump_angle": float(bump_angle),
-        "frame_idx": int(st.session_state.frame_idx),
+        "frame_idx": int(frame_idx),
         "playing": playing,
         "n_frames": n_frames,
     }
@@ -837,7 +860,7 @@ def main() -> None:
 
     if opts["playing"]:
         time.sleep(0.15)
-        st.session_state.frame_idx = (frame_idx + 1) % (opts["n_frames"] + 1)
+        st.session_state["_next_frame"] = (frame_idx + 1) % (opts["n_frames"] + 1)
         st.rerun()
 
 
