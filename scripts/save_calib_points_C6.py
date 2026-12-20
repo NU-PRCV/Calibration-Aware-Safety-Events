@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# save_calib_points_C6.py: C6's calibration points.
+# Saves a picture of C6's wide 4-point calibration rectangle and prints which zones sit
+# inside the calibration area.
+# ============================================================================
 """Save C6 wide (n4) calibration overlay and report which zones lie in the hull.
 
 Inputs:  configs/events_C6.yaml, C6 calibration / first frame
@@ -25,6 +30,8 @@ from src.perturb import (
 )
 
 
+# Picks C6's calibration points, saves the overlay and prints the zone check.
+# Returns: nothing.
 def main() -> None:
     cam_id = "C6"
     cfg = load_event_config(event_config_path(cam_id))

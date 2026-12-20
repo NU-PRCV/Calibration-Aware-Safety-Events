@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# compare_C1_C6.py: compares the two cameras.
+# Reads the more-points and bump sweeps for C1 and C6, saves comparison tables, and
+# plots F1 against click noise, against bump angle, and against position error in
+# meters. The meters plot gives a camera-independent rule: how much position error each
+# alarm type can tolerate. Needs both cameras' sweeps first.
+# ============================================================================
 """Compare C1 vs C6 calibration sweeps (n-points and pitch bump) and plot overlays.
 
 Inputs:  outputs/sweep_C{1,6}_npoints.csv, outputs/sweep_C{1,6}_bump.csv
@@ -37,11 +44,15 @@ LAYOUT_MARKERS = {"n4": "o", "n12": "s"}
 F1_THRESHOLD = 0.95
 
 
+# Average of one column over the selected rows.
+# Returns: the mean (NaN if no rows).
 def _mean_at(frame: pd.DataFrame, mask: pd.Series, column: str) -> float:
     values = frame.loc[mask, column].to_numpy(dtype=float)
     return float(np.nanmean(values)) if len(values) else float("nan")
 
 
+# Finds the largest click noise where the mean F1 still stays at or above 0.95.
+# Returns: that noise level in pixels.
 def _tolerance(frame: pd.DataFrame, layout: str, event_type: str) -> float:
     """Largest eps with mean F1 >= 0.95; 0 if even eps=0 fails (should not)."""
     best = float("nan")
@@ -53,6 +64,8 @@ def _tolerance(frame: pd.DataFrame, layout: str, event_type: str) -> float:
     return best
 
 
+# Average F1 and position error at each noise level for one layout.
+# Returns: a small table.
 def _layout_means(frame: pd.DataFrame, layout: str) -> pd.DataFrame:
     """Mean F1 and position error at each tested eps for one layout."""
     rows: list[dict] = []
@@ -70,6 +83,9 @@ def _layout_means(frame: pd.DataFrame, layout: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# Finds the largest position error (meters) where F1 is still at or above the threshold,
+# interpolating between points.
+# Returns: the error in meters.
 def _largest_pos_at_f1(
     positions: np.ndarray | list[float],
     f1_values: np.ndarray | list[float],
@@ -95,6 +111,9 @@ def _largest_pos_at_f1(
     return best
 
 
+# Builds the camera-independent rule: the largest position error each alarm tolerates
+# with mean F1 >= 0.95, per camera.
+# Returns: a table.
 def build_tolerance_meters(c1: pd.DataFrame, c6: pd.DataFrame) -> pd.DataFrame:
     """Largest mean position error with mean F1 >= 0.95, pooling n4 and n12 per camera."""
     curves = {
@@ -117,6 +136,8 @@ def build_tolerance_meters(c1: pd.DataFrame, c6: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# Plots F1 against position error in meters for both cameras and layouts (Figure 5).
+# Returns: nothing; saves the figure.
 def plot_f1_vs_position_error(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) -> None:
     """Mean event F1 against mean position error for both cameras and layouts."""
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
@@ -151,6 +172,8 @@ def plot_f1_vs_position_error(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) ->
     print(f"Saved {path.name}")
 
 
+# Prints the tolerance table.
+# Returns: nothing.
 def _print_tolerance_meters(table: pd.DataFrame) -> None:
     print("\nLargest mean position error with mean F1 >= 0.95 (linear interp, n4+n12 pooled)")
     print(f"{'event':>10}  {'C1':>8}  {'C6':>8}")
@@ -162,6 +185,8 @@ def _print_tolerance_meters(table: pd.DataFrame) -> None:
         )
 
 
+# Builds a table of C1 vs C6 mean F1 and position error at each noise level and layout.
+# Returns: the table.
 def build_compare_table(c1: pd.DataFrame, c6: pd.DataFrame) -> pd.DataFrame:
     rows: list[dict] = []
     for layout in LAYOUTS:
@@ -192,6 +217,8 @@ def build_compare_table(c1: pd.DataFrame, c6: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# Prints the C1 vs C6 comparison at 5 and 10 px.
+# Returns: nothing.
 def _print_compare(table: pd.DataFrame, c1: pd.DataFrame, c6: pd.DataFrame) -> None:
     print("\nC1 vs C6 mean F1 and position error at eps 5 and 10")
     print(
@@ -220,6 +247,8 @@ def _print_compare(table: pd.DataFrame, c1: pd.DataFrame, c6: pd.DataFrame) -> N
             )
 
 
+# Plots F1 against click noise for both cameras, one panel per alarm type.
+# Returns: nothing; saves the figure.
 def plot_f1_vs_eps(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -260,6 +289,8 @@ def plot_f1_vs_eps(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Plots F1 against pitch bump angle for both cameras, one panel per alarm type.
+# Returns: nothing; saves the figure.
 def plot_f1_vs_bump(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -295,6 +326,8 @@ def plot_f1_vs_bump(c1: pd.DataFrame, c6: pd.DataFrame, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Loads the four sweep files, saves the comparison tables and makes the three plots.
+# Returns: nothing.
 def main() -> None:
     out = project_root() / "outputs"
     c1_n = pd.read_csv(out / "sweep_C1_npoints.csv")

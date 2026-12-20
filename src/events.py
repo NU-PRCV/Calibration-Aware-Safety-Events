@@ -1,3 +1,9 @@
+# ============================================================================
+# events.py: the safety alarm rules.
+# It turns floor positions over time into zone, dwell and proximity alarms. Every rule
+# becomes one 'margin' number per frame, and one shared hysteresis and debounce state
+# machine decides when an alarm starts and stops, so alarms do not flicker.
+# ============================================================================
 """Safety event logic."""
 
 from __future__ import annotations
@@ -26,6 +32,9 @@ _REQUIRED_KEYS = (
 )
 
 
+# Finds the right settings file: configs/events.yaml for C1, configs/events_<cam>.yaml
+# for other cameras.
+# Returns: the file path.
 def event_config_path(cam_id: str | int) -> Path:
     """Return configs/events.yaml for C1, else configs/events_<cam>.yaml."""
     name = normalize_cam_id(cam_id)
@@ -34,6 +43,8 @@ def event_config_path(cam_id: str | int) -> Path:
     return project_root() / "configs" / f"events_{name}.yaml"
 
 
+# Reads an event settings YAML file (zones, thresholds, fps, hysteresis settings).
+# Returns: the settings as a dict.
 def load_event_config(path: str | Path) -> dict[str, Any]:
     """Load an event YAML file.
 
@@ -62,6 +73,8 @@ def load_event_config(path: str | Path) -> dict[str, Any]:
     return config
 
 
+# Measures how far each point is from the nearest edge of a zone.
+# Returns: one distance in meters per point.
 def _boundary_distances(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
     """Return the distance from each point to the nearest polygon edge."""
     starts = polygon
@@ -76,6 +89,9 @@ def _boundary_distances(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
     return np.linalg.norm(points[:, None, :] - closest, axis=2).min(axis=1)
 
 
+# Distance from each point to the zone edge, positive inside and negative outside (e.g.
+# +0.3 = 30 cm inside). This is the zone 'margin'.
+# Returns: one signed distance in meters per point.
 def signed_distance_to_polygon(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
     """Signed distance in meters from each point to a polygon boundary.
 
@@ -98,6 +114,8 @@ def signed_distance_to_polygon(points: np.ndarray, polygon: np.ndarray) -> np.nd
     return signed
 
 
+# Backup guess of the time between frames from the smallest gap in the timestamps.
+# Returns: the frame step in seconds.
 def _infer_frame_dt(times: np.ndarray) -> float:
     """Infer a frame step from the smallest positive gap. Fallback only."""
     if len(times) < 2:
@@ -109,6 +127,8 @@ def _infer_frame_dt(times: np.ndarray) -> float:
     return float(np.min(positive))
 
 
+# Gets the time between frames (from the settings if given, otherwise guessed).
+# Returns: the frame step in seconds (0.5 s at 2 fps).
 def _frame_step(times: np.ndarray, frame_dt: float | None) -> float:
     """Return the time step of one frame.
 
@@ -129,12 +149,18 @@ def _frame_step(times: np.ndarray, frame_dt: float | None) -> float:
     return inferred
 
 
+# Counts how many frames are missing between two observations of the same person.
+# Returns: the number of missing frames.
 def _missing_frames(previous: float, current: float, frame_dt: float) -> int:
     """Return how many frames are absent between two observations."""
     steps = int(round((current - previous) / frame_dt))
     return max(steps - 1, 0)
 
 
+# The shared anti-flicker state machine. An alarm starts after debounce_frames in a row
+# with margin >= +h, and stops after debounce_frames in a row with margin <= -h. In
+# between nothing changes. A gap of more than max_gap_frames ends an alarm.
+# Returns: a list of (start_time, end_time) alarm intervals.
 def hysteresis_intervals(
     times: np.ndarray,
     margins: np.ndarray,
@@ -247,11 +273,15 @@ def hysteresis_intervals(
 EVENT_COLUMNS = ["event_type", "zone_id", "person_id", "start_time", "end_time", "duration"]
 
 
+# Makes an empty events table with the standard columns.
+# Returns: the empty DataFrame.
 def _empty_events() -> pd.DataFrame:
     """Return an event table with the standard columns and no rows."""
     return pd.DataFrame(columns=EVENT_COLUMNS)
 
 
+# Reads the time between frames from the settings (1 / fps).
+# Returns: the frame step in seconds.
 def _frame_dt_from_config(cfg: dict[str, Any]) -> float:
     """Return the frame step 1/fps from an event config."""
     fps = float(cfg["fps"])
@@ -260,6 +290,9 @@ def _frame_dt_from_config(cfg: dict[str, Any]) -> float:
     return 1.0 / fps
 
 
+# Zone rule: for each person and each zone, computes the margin every frame and runs the
+# hysteresis machine.
+# Returns: a table of zone alarms (person, zone, start, end, duration).
 def detect_zone_events(
     tracks_df: pd.DataFrame,
     zones: list[dict[str, Any]],
@@ -309,6 +342,9 @@ def detect_zone_events(
     return pd.DataFrame(rows, columns=EVENT_COLUMNS)
 
 
+# Dwell rule: takes the zone alarms and keeps the visits that lasted at least
+# dwell_seconds. The dwell alarm starts dwell_seconds after entering.
+# Returns: a table of dwell alarms.
 def detect_dwell_events(zone_events: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Turn long zone visits into dwell alarms.
 
@@ -339,17 +375,24 @@ PROXIMITY_COLUMNS = [
 ]
 
 
+# Makes an empty proximity table with the standard columns.
+# Returns: the empty DataFrame.
 def _empty_proximity_events() -> pd.DataFrame:
     """Return a proximity table with the standard columns and no rows."""
     return pd.DataFrame(columns=PROXIMITY_COLUMNS)
 
 
+# Pythagoras for every pair of people in one frame.
+# Returns: an (N, N) table of distances in meters.
 def _pairwise_distances(points: np.ndarray) -> np.ndarray:
     """Return the (N, N) Euclidean distance matrix for points of shape (N, 2)."""
     delta = points[:, None, :] - points[None, :, :]
     return np.sqrt(np.sum(delta * delta, axis=-1))
 
 
+# Proximity rule: for every pair of people, margin = threshold - distance each frame,
+# then the hysteresis machine. Works anywhere on the floor, not only in zones.
+# Returns: a table of proximity alarms (person_a, person_b, start, end, duration).
 def detect_proximity_events(tracks_df: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Detect when an unordered pair of people stays within the proximity threshold.
 

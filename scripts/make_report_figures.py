@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# make_report_figures.py: rebuilds every figure and table in the report.
+# It only reads the CSV files the experiments already saved (it runs no experiments),
+# and writes PNG figures, CSV tables and LaTeX tables into outputs/report/. Run it last.
+# ============================================================================
 """Rebuild every final report figure and table from saved CSVs only.
 
 Sized for a NeurIPS single-column paper (full-width 5.5 in, half-width 2.7 in).
@@ -159,6 +164,8 @@ TICK_SIZE = 8
 DPI = 300
 
 
+# Sets one plot style (fonts, sizes, colours) for every figure.
+# Returns: nothing.
 def _apply_style() -> None:
     plt.rcParams.update(
         {
@@ -181,6 +188,8 @@ def _apply_style() -> None:
     )
 
 
+# Lists where each input CSV and the output folder are.
+# Returns: a dict of name -> path.
 def _paths() -> dict[str, Path]:
     root = project_root()
     out = root / "outputs" / "report"
@@ -200,6 +209,8 @@ def _paths() -> dict[str, Path]:
     }
 
 
+# Empties outputs/report/ (files only, nothing else in outputs/).
+# Returns: how many files were deleted.
 def _clear_report_dir(out: Path) -> int:
     """Delete every file in outputs/report/ (files only; never touch other outputs/)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -211,6 +222,8 @@ def _clear_report_dir(out: Path) -> int:
     return removed
 
 
+# Reads a CSV if it exists, otherwise notes it as missing.
+# Returns: the table, or None.
 def _load(path: Path, missing: list[str]) -> pd.DataFrame | None:
     if not path.is_file():
         rel = str(path.relative_to(project_root()))
@@ -220,6 +233,8 @@ def _load(path: Path, missing: list[str]) -> pd.DataFrame | None:
     return pd.read_csv(path)
 
 
+# Saves a figure as PNG and records its name.
+# Returns: nothing.
 def _save_fig(fig: plt.Figure, stem: Path, created: list[str]) -> None:
     stem.parent.mkdir(parents=True, exist_ok=True)
     for suffix in (".pdf", ".png"):
@@ -233,10 +248,15 @@ def _save_fig(fig: plt.Figure, stem: Path, created: list[str]) -> None:
     plt.close(fig)
 
 
+# Lists the click-noise levels present in a sweep.
+# Returns: a sorted list of pixel values.
 def _eps_levels(frame: pd.DataFrame) -> list[float]:
     return [float(x) for x in sorted(frame["eps_px"].unique())]
 
 
+# For one result column, the mean and the 5th to 95th percentile band at each noise
+# level.
+# Returns: (x, mean, p5, p95).
 def _curve(
     frame: pd.DataFrame,
     column: str,
@@ -261,6 +281,8 @@ def _curve(
     )
 
 
+# Chooses the F1 axis range so the shaded bands stay visible.
+# Returns: (low, high).
 def _f1_ylim(*low_arrays: np.ndarray) -> tuple[float, float]:
     """Lower bound that keeps 5th-percentile bands visible (~0.35 when possible)."""
     lows = [float(np.min(arr)) for arr in low_arrays if len(arr)]
@@ -270,6 +292,8 @@ def _f1_ylim(*low_arrays: np.ndarray) -> tuple[float, float]:
     return ymin, 1.02
 
 
+# Formats an axis whose x is click noise in pixels.
+# Returns: nothing.
 def _style_eps_axis(ax: plt.Axes, eps: np.ndarray, ylabel: str) -> None:
     ax.set_xlabel("calibration noise (px)")
     ax.set_ylabel(ylabel)
@@ -277,10 +301,14 @@ def _style_eps_axis(ax: plt.Axes, eps: np.ndarray, ylabel: str) -> None:
     ax.set_xlim(float(eps.min()) - 0.4, float(eps.max()) + 0.4)
 
 
+# Puts the alarm-type name above a panel.
+# Returns: nothing.
 def _panel_title(ax: plt.Axes, event_type: str) -> None:
     ax.set_title(EVENT_TITLES[event_type], pad=3)
 
 
+# Places one compact legend above all panels.
+# Returns: nothing.
 def _legend_above(fig: plt.Figure, axes: Any, ncol: int) -> None:
     """Compact legend just above the panels (no overall title / large gap)."""
     handles, labels = axes[0].get_legend_handles_labels()
@@ -297,16 +325,22 @@ def _legend_above(fig: plt.Figure, axes: Any, ncol: int) -> None:
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.90))
 
 
+# Formats a number for a table (nan becomes a dash).
+# Returns: a string.
 def _fmt(value: float, digits: int = 3) -> str:
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
         return "—"
     return f"{value:.{digits}f}"
 
 
+# Turns a file name like yolo11x_deepsort into a readable label.
+# Returns: a string.
 def _model_label(model: str) -> str:
     return MODEL_LABELS.get(str(model), str(model))
 
 
+# Saves a table as CSV and records its name.
+# Returns: nothing.
 def _write_csv(frame: pd.DataFrame, path: Path, created: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(path, index=False)
@@ -314,6 +348,8 @@ def _write_csv(frame: pd.DataFrame, path: Path, created: list[str]) -> None:
     print(f"Saved {path.relative_to(project_root())}")
 
 
+# Saves LaTeX table lines to a .tex file and records its name.
+# Returns: nothing.
 def _write_tex(lines: list[str], path: Path, created: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -321,14 +357,20 @@ def _write_tex(lines: list[str], path: Path, created: list[str]) -> None:
     print(f"Saved {path.relative_to(project_root())}")
 
 
+# Builds a layout name like 'wide' or 'wide_n12' from a family and point count.
+# Returns: a string.
 def _layout_npoints_name(family: str, n_points: int) -> str:
     return family if n_points == 4 else f"{family}_n12"
 
 
+# Average of one column over the selected rows.
+# Returns: the mean (NaN if no rows).
 def _mean_at(frame: pd.DataFrame, mask: pd.Series, column: str) -> float:
     return float(frame.loc[mask, column].mean())
 
 
+# Prints mean and median position error at 5 and 10 px for the 4- and 12-point layouts.
+# Returns: nothing.
 def _print_layouts_mean_median(layouts: pd.DataFrame) -> None:
     """Print mean and median position error at eps 5 and 10 for 4- and 12-point layouts."""
     print("\nLayouts sweep — mean vs median position error (m)")
@@ -354,6 +396,9 @@ def _print_layouts_mean_median(layouts: pd.DataFrame) -> None:
 # --- figures ----------------------------------------------------------------------
 
 
+# Figure: F1 against click noise with perfect tracks, one panel per alarm type (main
+# sweep).
+# Returns: nothing; saves the figure.
 def fig_f1_vs_eps(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, ax = plt.subplots(figsize=FIG_HALF)
     lows: list[np.ndarray] = []
@@ -373,6 +418,8 @@ def fig_f1_vs_eps(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_f1_vs_eps", created)
 
 
+# Figure: F1 against click noise for each zone (near, medium, far).
+# Returns: nothing; saves the figure.
 def fig_f1_by_zone(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, axes = plt.subplots(1, 2, figsize=FIG_FULL, sharey=True)
     lows: list[np.ndarray] = []
@@ -404,6 +451,8 @@ def fig_f1_by_zone(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_f1_by_zone", created)
 
 
+# Figure: position error in meters against click noise, per zone.
+# Returns: nothing; saves the figure.
 def fig_position_error(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, ax = plt.subplots(figsize=FIG_HALF)
     scopes = [("overall", "pos_mean_m", "0.25")] + [
@@ -422,6 +471,8 @@ def fig_position_error(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_position_error", created)
 
 
+# Figure: F1 against click noise for 4, 6, 8 and 12 calibration points.
+# Returns: nothing; saves the figure.
 def fig_npoints(npoints: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, axes = plt.subplots(1, 3, figsize=FIG_FULL, sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -445,6 +496,9 @@ def fig_npoints(npoints: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_npoints", created)
 
 
+# Figure: F1 with real detector + tracker outputs under click noise, with perfect tracks
+# as a dashed reference.
+# Returns: nothing; saves the figure.
 def fig_pred_tracks(
     pred: pd.DataFrame, gt: pd.DataFrame | None, out: Path, created: list[str]
 ) -> None:
@@ -493,6 +547,9 @@ def fig_pred_tracks(
     _save_fig(fig, out / "fig_pred_tracks", created)
 
 
+# Figure: perfect tracks at 10 px of click noise vs YOLO11x + DeepSORT with perfect
+# calibration. Shows perception error is bigger.
+# Returns: nothing; saves the figure.
 def fig_perception_vs_calibration(
     gt: pd.DataFrame,
     events: pd.DataFrame,
@@ -561,6 +618,9 @@ def fig_perception_vs_calibration(
     _save_fig(fig, out / "fig_perception_vs_calibration", created)
 
 
+# Figure: F1 against the size of one bad click for least squares, our RANSAC and
+# OpenCV's RANSAC.
+# Returns: nothing; saves the figure.
 def fig_outlier(outlier: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, axes = plt.subplots(1, 3, figsize=FIG_FULL, sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -589,6 +649,8 @@ def fig_outlier(outlier: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_outlier", created)
 
 
+# Figure: results for the wide, narrow, near-only and far-only layouts.
+# Returns: nothing; saves the figure.
 def fig_layouts(layouts: pd.DataFrame, out: Path, created: list[str]) -> None:
     fig, axes = plt.subplots(1, 3, figsize=FIG_FULL, sharey=True)
     present = [name for name in PLACEMENT_LAYOUTS if name in set(layouts["layout"])]
@@ -614,6 +676,8 @@ def fig_layouts(layouts: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_layouts", created)
 
 
+# Figure: F1 against camera bump angle for pitch, yaw and roll.
+# Returns: nothing; saves the figure.
 def fig_bump(bump: pd.DataFrame, out: Path, created: list[str]) -> None:
     """Plot bump angles on evenly spaced ticks so small angles remain readable."""
     angles = [float(a) for a in sorted(bump["angle_deg"].unique())]
@@ -651,6 +715,9 @@ def fig_bump(bump: pd.DataFrame, out: Path, created: list[str]) -> None:
     _save_fig(fig, out / "fig_bump", created)
 
 
+# Figure: F1 against position error in meters for C1 and C6 (the camera-independent
+# rule).
+# Returns: nothing; saves the figure.
 def fig_meters(
     npoints_c1: pd.DataFrame,
     npoints_c6: pd.DataFrame,
@@ -703,6 +770,8 @@ def fig_meters(
 # --- tables -----------------------------------------------------------------------
 
 
+# Table: main sweep results at each noise level.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_sweep_gt(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     rows: list[dict[str, Any]] = []
     for eps in _eps_levels(gt):
@@ -749,6 +818,8 @@ def tab_sweep_gt(gt: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_sweep_gt.tex", created)
 
 
+# Formats a noise tolerance for the table (e.g. '<1' or '>=10').
+# Returns: a string.
 def _fmt_eps_tol(value: float) -> str:
     """Format a tolerance eps: <$1 if 1 px fails, $\\geq$10 if 10 px still passes."""
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
@@ -760,6 +831,8 @@ def _fmt_eps_tol(value: float) -> str:
     return f"{float(value):.0f}"
 
 
+# Table: how much click noise each alarm tolerates for 4, 6, 8 and 12 points.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_tolerance(tol: pd.DataFrame, out: Path, created: list[str]) -> None:
     """Compact: rows = events, columns = 4/6/8/12 pts, cells = mean / p5."""
     sub = tol.loc[tol["table"] == "tolerance"].copy()
@@ -810,6 +883,8 @@ def tab_tolerance(tol: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_tolerance.tex", created)
 
 
+# Table: how much position error in meters each alarm tolerates, per camera.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_meters(meters: pd.DataFrame, out: Path, created: list[str]) -> None:
     table = meters.copy()
     table["event_type"] = pd.Categorical(table["event_type"], list(EVENT_TYPES), ordered=True)
@@ -833,6 +908,9 @@ def tab_meters(meters: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_meters.tex", created)
 
 
+# Table: detection and tracking scores (recall, precision, ID switches, MOTA) per
+# detector + tracker.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_tracking(tracking: pd.DataFrame, out: Path, created: list[str]) -> None:
     cols = {
         "model": "model",
@@ -864,6 +942,9 @@ def tab_tracking(tracking: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_tracking.tex", created)
 
 
+# Table: alarm F1 for each detector + tracker with perfect calibration (identity and
+# anonymous).
+# Returns: nothing; saves CSV and LaTeX.
 def tab_events_tracks(events: pd.DataFrame, out: Path, created: list[str]) -> None:
     rows: list[dict[str, Any]] = []
     for model in MODEL_ORDER:
@@ -902,6 +983,9 @@ def tab_events_tracks(events: pd.DataFrame, out: Path, created: list[str]) -> No
     _write_tex(lines, out / "tab_events_tracks.tex", created)
 
 
+# Table: F1 with click noise on real tracks, relative to no noise (do the errors add
+# up?).
+# Returns: nothing; saves CSV and LaTeX.
 def tab_relative_f1(pred: pd.DataFrame, out: Path, created: list[str]) -> None:
     rows: list[dict[str, Any]] = []
     for model in MODEL_ORDER:
@@ -942,6 +1026,9 @@ def tab_relative_f1(pred: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_relative_f1.tex", created)
 
 
+# Table: one row per estimator at a 50 px bad click, including how often RANSAC found
+# it.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_outlier(outlier: pd.DataFrame, out: Path, created: list[str]) -> None:
     """One row per estimator at 50 px outlier magnitude, including detection rate."""
     rows: list[dict[str, Any]] = []
@@ -987,6 +1074,8 @@ def tab_outlier(outlier: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_outlier.tex", created)
 
 
+# Table: F1 and position error per layout at 5 px, for 4 and 12 points.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_layouts(layouts: pd.DataFrame, out: Path, created: list[str]) -> None:
     """eps=5 only; one row per family with 4-pt and 12-pt F1 / position error."""
     rows: list[dict[str, Any]] = []
@@ -1027,6 +1116,8 @@ def tab_layouts(layouts: pd.DataFrame, out: Path, created: list[str]) -> None:
     _write_tex(lines, out / "tab_layouts.tex", created)
 
 
+# Table: F1 and position error per bump axis at 0.25 and 1 degree.
+# Returns: nothing; saves CSV and LaTeX.
 def tab_bump(bump: pd.DataFrame, out: Path, created: list[str]) -> None:
     """One row per axis; F1 and position error at 0.25° and 1°."""
     rows: list[dict[str, Any]] = []
@@ -1064,6 +1155,9 @@ def tab_bump(bump: pd.DataFrame, out: Path, created: list[str]) -> None:
 # --- main -------------------------------------------------------------------------
 
 
+# Loads every saved result, makes all figures and tables, and lists what was created or
+# missing.
+# Returns: nothing.
 def main() -> None:
     _apply_style()
     paths = _paths()

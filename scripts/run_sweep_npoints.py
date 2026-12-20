@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep_npoints.py: how many calibration points.
+# Runs the click-noise sweep with 4, 6, 8 and 12 points on perfect tracks (C1 or C6) and
+# saves outputs/sweep_<cam>_npoints.csv. 12 points roughly halves the position error
+# compared with 4.
+# ============================================================================
 """Sweep calibration noise vs number of calibration points on GT tracks.
 
 Layouts n4 / n6 / n8 / n12 share the camera's wide rectangle (C6 defaults to
@@ -71,6 +77,9 @@ _CFG: dict | None = None
 _ACTIVE_LAYOUTS: tuple[str, ...] = LAYOUTS_DEFAULT
 
 
+# Runs once in each parallel worker: stores the shared inputs (tracks, answer key,
+# settings) so they are not copied for every job.
+# Returns: nothing.
 def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: dict) -> None:
     global _CAM_ID, _TRACKS, _EVENTS, _CFG
     _CAM_ID = cam_id
@@ -79,6 +88,8 @@ def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: d
     _CFG = cfg
 
 
+# Runs one job (one trial) inside a parallel worker.
+# Returns: that trial's results.
 def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     layout, eps_px, seed = job
     result = run_trial(_CAM_ID, eps_px, seed, _TRACKS, _EVENTS, _CFG, layout=layout)
@@ -86,12 +97,16 @@ def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     return result
 
 
+# Lists every (layout, noise level, seed) to run.
+# Returns: a list of jobs.
 def _jobs(layouts: tuple[str, ...]) -> list[tuple[str, float, int]]:
     return [
         (layout, float(eps_px), seed) for layout in layouts for eps_px in EPS_PX for seed in SEEDS
     ]
 
 
+# Runs every job in parallel.
+# Returns: a list of result dicts.
 def _run_sweep(
     cam_id: str,
     tracks: pd.DataFrame,
@@ -128,11 +143,15 @@ def _run_sweep(
     return results
 
 
+# Gets one result column for one layout and noise level.
+# Returns: an array of values.
 def _group_values(frame: pd.DataFrame, layout: str, eps_px: float, column: str) -> np.ndarray:
     mask = (frame["layout"] == layout) & np.isclose(frame["eps_px"], eps_px)
     return frame.loc[mask, column].to_numpy(dtype=float)
 
 
+# Checks that zero noise gives F1 = 1 for every layout.
+# Returns: True if it passes.
 def _sanity_check_eps0(frame: pd.DataFrame, layouts: tuple[str, ...]) -> bool:
     print("\nSanity check: eps=0 F1 == 1.0 for every layout")
     ok = True
@@ -153,6 +172,8 @@ def _sanity_check_eps0(frame: pd.DataFrame, layouts: tuple[str, ...]) -> bool:
     return ok
 
 
+# Prints mean F1 and position error per number of points.
+# Returns: nothing.
 def _print_summary(frame: pd.DataFrame, layouts: tuple[str, ...]) -> None:
     print(f"\n{N_TRIALS} trials at each eps, seeds {SEEDS[0]}..{SEEDS[-1]}")
     for layout in layouts:
@@ -171,6 +192,8 @@ def _print_summary(frame: pd.DataFrame, layouts: tuple[str, ...]) -> None:
             )
 
 
+# Mean of one column at each noise level for one layout.
+# Returns: an array.
 def _curve(frame: pd.DataFrame, layout: str, column: str) -> np.ndarray:
     return np.asarray(
         [float(np.mean(_group_values(frame, layout, float(eps), column))) for eps in EPS_PX],
@@ -178,6 +201,8 @@ def _curve(frame: pd.DataFrame, layout: str, column: str) -> np.ndarray:
     )
 
 
+# Plots F1 against click noise for each number of points.
+# Returns: nothing; saves the figure.
 def _plot_f1(frame: pd.DataFrame, path: Path, cam_id: str, layouts: tuple[str, ...]) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharex=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -214,6 +239,8 @@ def _plot_f1(frame: pd.DataFrame, path: Path, cam_id: str, layouts: tuple[str, .
     print(f"Saved {path.name}")
 
 
+# Plots position error against click noise for each number of points.
+# Returns: nothing; saves the figure.
 def _plot_position_error(
     frame: pd.DataFrame, path: Path, cam_id: str, layouts: tuple[str, ...]
 ) -> None:
@@ -242,6 +269,8 @@ def _plot_position_error(
     print(f"Saved {path.name}")
 
 
+# Draws each point layout on the first frame and saves it.
+# Returns: nothing.
 def _save_layout_overlay(cam_id: str, path: Path, layouts: tuple[str, ...]) -> None:
     """Draw each n-point layout on the first frame."""
     import cv2
@@ -283,6 +312,9 @@ def _save_layout_overlay(cam_id: str, path: Path, layouts: tuple[str, ...]) -> N
     print(f"Saved {path.name}")
 
 
+# Puts the results columns in a readable order (settings first, then scores, then
+# errors).
+# Returns: the ordered column names.
 def _column_order(columns: list[str]) -> list[str]:
     ordered = ["layout", "eps_px", "seed"]
     for prefix in ("f1_", "precision_", "recall_", "start_delay_mean_", "pos_"):
@@ -291,6 +323,8 @@ def _column_order(columns: list[str]) -> list[str]:
     return ordered
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cam", default="C1", help="Camera id (default C1)")
@@ -302,6 +336,9 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Runs the sweep for the chosen camera, checks zero noise, saves results, plots and
+# overlays.
+# Returns: nothing.
 def main() -> None:
     args = _parse_args()
     cam_id = normalize_cam_id(args.cam)

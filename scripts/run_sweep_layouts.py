@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_sweep_layouts.py: where to put the calibration points.
+# Compares the wide, narrow, near-only and far-only layouts, each with 4 and 12 points,
+# under click noise on C1 with perfect tracks. Also records which zones sit inside each
+# layout's calibration area.
+# ============================================================================
 """Sweep calibration noise across WHERE the points are placed (C1, GT tracks).
 
 Compares wide / narrow / near_only / far_only rectangles, each as 4 corners and
@@ -84,6 +90,9 @@ _EVENTS: pd.DataFrame | None = None
 _CFG: dict | None = None
 
 
+# Runs once in each parallel worker: stores the shared inputs (tracks, answer key,
+# settings) so they are not copied for every job.
+# Returns: nothing.
 def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: dict) -> None:
     global _CAM_ID, _TRACKS, _EVENTS, _CFG
     _CAM_ID = cam_id
@@ -92,16 +101,22 @@ def _init_worker(cam_id: str, tracks: pd.DataFrame, events: pd.DataFrame, cfg: d
     _CFG = cfg
 
 
+# Gets the layout family from a name (e.g. 'near_only_n12' -> 'near_only').
+# Returns: a string.
 def _family_of(layout: str) -> str:
     return layout.removesuffix("_n12")
 
 
+# Lists every (layout, noise level, seed) to run.
+# Returns: a list of jobs.
 def _jobs() -> list[tuple[str, float, int]]:
     return [
         (layout, float(eps), seed) for layout in LAYOUT_NAMES for eps in EPS_PX for seed in SEEDS
     ]
 
 
+# Runs one job (one trial) inside a parallel worker.
+# Returns: that trial's results.
 def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     layout, eps_px, seed = job
     result = run_trial(_CAM_ID, eps_px, seed, _TRACKS, _EVENTS, _CFG, layout=layout)
@@ -111,6 +126,8 @@ def _worker(job: tuple[str, float, int]) -> dict[str, Any]:
     return result
 
 
+# Runs every job in parallel.
+# Returns: a list of result dicts.
 def _run_sweep(
     cam_id: str,
     tracks: pd.DataFrame,
@@ -146,6 +163,9 @@ def _run_sweep(
     return results
 
 
+# Checks every layout's points land inside the image, and which zones each layout
+# surrounds.
+# Returns: a dict of layout -> {zone: inside or not}.
 def _check_layouts(cam_id: str) -> dict[str, dict[str, bool]]:
     """Verify corners project inside the image; return zone-in-hull flags per layout."""
     print("\nCorner projection check (must be inside the C1 image):")
@@ -176,6 +196,8 @@ def _check_layouts(cam_id: str) -> dict[str, dict[str, bool]]:
     return hull_flags
 
 
+# Draws all the layouts on the first frame and saves it.
+# Returns: nothing.
 def _save_layout_overlay(cam_id: str, path: Path) -> None:
     import cv2
 
@@ -210,11 +232,15 @@ def _save_layout_overlay(cam_id: str, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Gets one result column for one layout and noise level.
+# Returns: an array of values.
 def _group(frame: pd.DataFrame, layout: str, eps: float, column: str) -> np.ndarray:
     mask = (frame["layout"] == layout) & np.isclose(frame["eps_px"], eps)
     return frame.loc[mask, column].to_numpy(dtype=float)
 
 
+# Checks that zero noise gives F1 = 1 for every layout.
+# Returns: True if it passes.
 def _sanity_check(frame: pd.DataFrame) -> bool:
     print("\nSanity check: eps=0 F1 == 1.0 for every layout")
     ok = True
@@ -231,6 +257,8 @@ def _sanity_check(frame: pd.DataFrame) -> bool:
     return ok
 
 
+# Prints mean F1 and position error per layout.
+# Returns: nothing.
 def _print_summary(frame: pd.DataFrame, hull_flags: dict[str, dict[str, bool]]) -> None:
     print(f"\n{N_TRIALS} trials at each eps, seeds {SEEDS[0]}..{SEEDS[-1]}")
     for layout in LAYOUT_NAMES:
@@ -271,6 +299,8 @@ def _print_summary(frame: pd.DataFrame, hull_flags: dict[str, dict[str, bool]]) 
         print(f"  hull: {hull}")
 
 
+# Plots F1 against click noise for each layout.
+# Returns: nothing; saves the figure.
 def _plot_f1(frame: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.2), sharey=True)
     for ax, event_type in zip(axes, EVENT_TYPES):
@@ -309,6 +339,9 @@ def _plot_f1(frame: pd.DataFrame, path: Path) -> None:
     print(f"Saved {path.name}")
 
 
+# Bar chart of position error per zone and layout at one noise level; hatched bars mean
+# the zone is outside that layout's calibration area.
+# Returns: nothing; saves the figure.
 def _plot_position_by_zone(
     frame: pd.DataFrame,
     hull_flags: dict[str, dict[str, bool]],
@@ -353,6 +386,9 @@ def _plot_position_by_zone(
     print(f"Saved {path.name}")
 
 
+# Puts the results columns in a readable order (settings first, then scores, then
+# errors).
+# Returns: the ordered column names.
 def _column_order(columns: list[str]) -> list[str]:
     ordered = ["layout", "family", "n_points", "eps_px", "seed"]
     for prefix in ("f1_", "precision_", "recall_", "start_delay_mean_", "pos_"):
@@ -361,6 +397,8 @@ def _column_order(columns: list[str]) -> list[str]:
     return ordered
 
 
+# Saves which zones sit inside each layout's calibration area.
+# Returns: nothing.
 def _save_hull_metadata(cam_id: str, hull_flags: dict[str, dict[str, bool]], path: Path) -> None:
     payload = {
         "camera": cam_id,
@@ -381,6 +419,8 @@ def _save_hull_metadata(cam_id: str, hull_flags: dict[str, dict[str, bool]], pat
     print(f"Saved {path.name}")
 
 
+# Checks the layouts, runs the sweep, saves results, plots and the overlay.
+# Returns: nothing.
 def main() -> None:
     cfg = load_event_config(project_root() / "configs" / "events.yaml")
     cam_id = str(cfg["camera"])

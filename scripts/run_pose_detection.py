@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_pose_detection.py: the pose foot-point experiment.
+# Runs YOLO pose models and uses the midpoint of the two ankles as the foot point
+# (falling back to the box bottom). Saves to results/detections_pose/, separate from the
+# main results.
+# ============================================================================
 """Run a YOLO pose model and use the ankles as the foot point.
 
 For every person box, the foot is the midpoint of the two ankle keypoints when
@@ -49,6 +55,8 @@ DEFAULT_CONF = 0.1
 DEFAULT_IMGSZ = 1280
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -81,6 +89,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Runs one pose model on every frame and computes the ankle foot points.
+# Returns: (detections table with foot_u, foot_v, foot_source, milliseconds per frame).
 def detect_pose(
     model_path: str, frames: pd.DataFrame, args: argparse.Namespace
 ) -> tuple[pd.DataFrame, float]:
@@ -123,6 +133,8 @@ def detect_pose(
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS + FOOT_COLUMNS), ms_per_frame
 
 
+# Runs each pose model and saves the detection CSVs and timings.
+# Returns: nothing.
 def main() -> None:
     args = parse_args()
     cam_id = normalize_cam_id(args.cam)

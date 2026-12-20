@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# diagnose_foot_points.py: the perception error budget.
+# Works out where the detector and tracker lose people: an oracle with true boxes (is
+# the foot-point idea sound?), raw detector recall vs tracker recall, the foot-point
+# bias (feet placed too close to the camera), why feet land far from anyone, why people
+# are missed, and example pictures of each case.
+# ============================================================================
 """Diagnose box bottom-center feet and the perception error budget.
 
 Oracle feet, nearest-GT distances, range bias, detector vs tracker, and
@@ -102,6 +109,8 @@ LINE_COLORS = {
 }
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -113,6 +122,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Uses the true boxes as if a perfect detector had found everyone.
+# Returns: a boxes table.
 def _oracle_boxes(annotations: pd.DataFrame) -> pd.DataFrame:
     """Visible ground-truth boxes, used as if a detector had found every person."""
     visible = annotations.loc[annotations["visible"]].reset_index(drop=True)
@@ -131,12 +142,16 @@ def _oracle_boxes(annotations: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+# Puts feet on the floor and drops those outside the annotated area.
+# Returns: (table, number dropped).
 def _prepare(tracks: pd.DataFrame, cam_id: str) -> tuple[pd.DataFrame, int]:
     """Project feet and drop those outside the annotated ground rectangle."""
     world = foot_points_world(tracks, cam_id)
     return drop_outside_ground_area(world)
 
 
+# Share of feet within 0.5 m of a true person, 0.5-1.0 m, and beyond 1.0 m.
+# Returns: a dict of shares.
 def _distance_shares(distances: np.ndarray) -> dict[str, float]:
     """Share of feet within 0.5 m, from 0.5 to 1.0 m, and beyond 1.0 m."""
     count = len(distances)
@@ -155,6 +170,8 @@ def _distance_shares(distances: np.ndarray) -> dict[str, float]:
     }
 
 
+# Share of feet in 0.05 m distance bins from 0 to 2 m.
+# Returns: (bin edges, shares).
 def _histogram(distances: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Share of feet in each 0.05 m bin from 0 to 2 m. The last bin includes 2 m."""
     edges = np.linspace(0.0, HIST_MAX_M, int(round(HIST_MAX_M / HIST_BIN_M)) + 1)
@@ -163,6 +180,8 @@ def _histogram(distances: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return edges, share
 
 
+# Plots and saves the nearest-distance histogram.
+# Returns: nothing.
 def _save_histogram(series: dict[str, np.ndarray], path: Path) -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     names = [ORACLE_NAME] + [name for name in series if name != ORACLE_NAME]
@@ -192,6 +211,9 @@ def _save_histogram(series: dict[str, np.ndarray], path: Path) -> None:
     plt.close(fig)
 
 
+# Median error along the camera's line of sight and sideways, for close pairs. Shows the
+# foot-point bias.
+# Returns: a dict of medians in meters.
 def _bias(
     on_ground: pd.DataFrame, positions: pd.DataFrame, camera_xy: np.ndarray
 ) -> dict[str, float]:
@@ -205,11 +227,15 @@ def _bias(
     }
 
 
+# Prints a titled table.
+# Returns: nothing.
 def _print_table(title: str, frame: pd.DataFrame) -> None:
     print(f"\n{title}")
     print(frame.to_string(index=False, float_format=lambda value: f"{value:.3f}"))
 
 
+# Runs all the diagnostics and saves the histogram, tables and examples.
+# Returns: nothing.
 def main() -> None:
     """Print the five foot-point diagnostics and save the nearest-distance histogram."""
     args = parse_args()
@@ -307,6 +333,8 @@ def main() -> None:
     _tracker_sensitivity(args, cam_id, models, positions)
 
 
+# Works out which detector a track file came from.
+# Returns: the detector name, or None.
 def _detector_name(track_name: str, detectors: list[str]) -> str | None:
     """Return the detector a track file was built from, matching the longest name."""
     matches = [detector for detector in detectors if track_name.startswith(detector + "_")]
@@ -315,6 +343,8 @@ def _detector_name(track_name: str, detectors: list[str]) -> str | None:
     return max(matches, key=len)
 
 
+# Floor-based precision and recall of raw detections (no tracker) at 0.5 m.
+# Returns: a dict of scores.
 def _score_detections(
     detections: pd.DataFrame, cam_id: str, positions: pd.DataFrame
 ) -> dict[str, float]:
@@ -327,6 +357,9 @@ def _score_detections(
     return {"det_P": summary["det_precision"], "det_R": summary["det_recall"]}
 
 
+# Compares raw detector recall with each tracker built on it (how much the tracker
+# throws away).
+# Returns: nothing; prints and saves a table.
 def _detector_vs_tracker(
     args: argparse.Namespace,
     cam_id: str,
@@ -371,6 +404,8 @@ def _detector_vs_tracker(
     )
 
 
+# Share of each 'distant foot' reason for one model.
+# Returns: one table row as a dict.
 def _category_row(model: str, labels: np.ndarray) -> dict[str, float | str]:
     distant = labels[labels != ""]
     count = len(distant)
@@ -380,6 +415,8 @@ def _category_row(model: str, labels: np.ndarray) -> dict[str, float | str]:
     return row
 
 
+# Labels each point by its distance band from the camera (near, middle, far).
+# Returns: a label per point.
 def _range_labels(x_m: np.ndarray, y_m: np.ndarray, camera_xy: np.ndarray) -> np.ndarray:
     distance = np.hypot(x_m - camera_xy[0], y_m - camera_xy[1])
     bin_id = np.digitize(distance, np.asarray(RANGE_EDGES_M, dtype=np.float64))
@@ -391,6 +428,8 @@ def _range_labels(x_m: np.ndarray, y_m: np.ndarray, camera_xy: np.ndarray) -> np
     return np.asarray(names, dtype=object)[bin_id]
 
 
+# Share of 'not detected' vs 'detected but foot wrong' misses, per distance band.
+# Returns: a list of row dicts.
 def _miss_rows(
     model: str, missed: pd.DataFrame, camera_xy: np.ndarray
 ) -> list[dict[str, float | str]]:
@@ -436,6 +475,8 @@ def _miss_rows(
     return rows
 
 
+# Finds true boxes near a predicted box, in the image or on the floor.
+# Returns: a table of nearby people.
 def _nearby_gt(frame_gt: pd.DataFrame, box: pd.Series, foot_xy: np.ndarray) -> pd.DataFrame:
     """Ground-truth boxes near this prediction, in the image or on the ground."""
     if frame_gt.empty:
@@ -471,6 +512,8 @@ def _nearby_gt(frame_gt: pd.DataFrame, box: pd.Series, foot_xy: np.ndarray) -> p
     return frame_gt.iloc[np.flatnonzero(keep)]
 
 
+# Crops the image around the boxes shown, with a margin, so the example is readable.
+# Returns: the cropped image.
 def _crop_around(image: np.ndarray, regions: np.ndarray, margin: int = 80) -> np.ndarray:
     """Crop to the boxes being shown, with a margin, so the example stays readable."""
     height, width = image.shape[:2]
@@ -489,6 +532,9 @@ def _crop_around(image: np.ndarray, regions: np.ndarray, margin: int = 80) -> np
     return image[y0:y1, x0:x1]
 
 
+# Draws one predicted box, its foot point and the nearby true boxes, and saves the
+# picture.
+# Returns: nothing.
 def _draw_example(
     image_path: str, box: pd.Series, nearby: pd.DataFrame, title: str, path: Path
 ) -> None:
@@ -539,6 +585,8 @@ def _draw_example(
         raise OSError(f"Could not write {path}")
 
 
+# Picks a clear, high-score example of one error type.
+# Returns: that example row.
 def _pick_example(cases: pd.DataFrame, category: str) -> pd.Series:
     """A high-score example. foot_wrong prefers the box that overlaps a person most."""
     chosen = cases.loc[cases["category"] == category]
@@ -552,6 +600,8 @@ def _pick_example(cases: pd.DataFrame, category: str) -> pd.Series:
     return chosen.sort_values(sort_by, ascending=False).iloc[0]
 
 
+# Saves one example picture per error type.
+# Returns: nothing.
 def _save_examples(
     cam_id: str,
     cases: pd.DataFrame,
@@ -572,6 +622,8 @@ def _save_examples(
         print(f"Saved {path.name}")
 
 
+# Top-down floor map: true feet in grey, 'no person' feet in red, zones outlined.
+# Returns: nothing; saves the figure.
 def _save_no_person_map(
     cam_id: str,
     no_person: pd.DataFrame,
@@ -629,6 +681,8 @@ def _save_no_person_map(
     print(f"Saved {path.name}")
 
 
+# Cuts one box out of the frame and resizes it to a square.
+# Returns: the small image.
 def _box_crop(image: np.ndarray, row: pd.Series, pad: int = 4) -> np.ndarray:
     """Crop one box from the frame and resize it to a square cell."""
     height, width = image.shape[:2]
@@ -644,6 +698,8 @@ def _box_crop(image: np.ndarray, row: pd.Series, pad: int = 4) -> np.ndarray:
     )
 
 
+# Saves a grid of random 'no person' boxes with their score and frame.
+# Returns: nothing.
 def _save_no_person_crops(
     cam_id: str,
     no_person: pd.DataFrame,
@@ -691,6 +747,8 @@ def _save_no_person_crops(
     print(f"Saved {path.name}")
 
 
+# Finds people inside the floor area who are marked not visible in this camera.
+# Returns: a table of them.
 def _invisible_in_area(annotations: pd.DataFrame) -> pd.DataFrame:
     """Annotated people inside the ground rectangle who are not visible in this camera."""
     hidden = annotations.loc[
@@ -700,6 +758,8 @@ def _invisible_in_area(annotations: pd.DataFrame) -> pd.DataFrame:
     return hidden.loc[keep].reset_index(drop=True)
 
 
+# Prints how many such people there are per frame.
+# Returns: nothing.
 def _print_invisible_counts(invisible: pd.DataFrame, n_frames: int) -> None:
     """How many annotated people sit in the area but are marked not visible in this camera."""
     counts = invisible.groupby("frame_idx").size()
@@ -718,6 +778,9 @@ def _print_invisible_counts(invisible: pd.DataFrame, n_frames: int) -> None:
     )
 
 
+# Checks whether 'no person' feet actually land on people marked not visible here (real
+# people, missing labels).
+# Returns: nothing; prints the result.
 def _no_person_near_invisible(
     models: list[dict[str, object]],
     annotations: pd.DataFrame,
@@ -758,6 +821,9 @@ def _no_person_near_invisible(
     )
 
 
+# Floor-based scores for one tracks table (used to compare default vs looser tracker
+# settings).
+# Returns: a dict of scores.
 def _score_track_table(
     tracks: pd.DataFrame, cam_id: str, positions: pd.DataFrame
 ) -> dict[str, float]:
@@ -767,6 +833,9 @@ def _score_track_table(
     return tracking_summary_ground(feet, covered, MATCH_DISTANCE_M)
 
 
+# Re-runs the trackers on yolo11x with looser settings and compares them with the
+# defaults.
+# Returns: nothing; prints the comparison.
 def _tracker_sensitivity(
     args: argparse.Namespace,
     cam_id: str,
@@ -848,6 +917,8 @@ def _tracker_sensitivity(
     )
 
 
+# Sorts distant feet and missed people into reasons and saves example frames.
+# Returns: nothing.
 def _error_breakdown(
     args: argparse.Namespace,
     cam_id: str,

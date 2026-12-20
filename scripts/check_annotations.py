@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_annotations.py: a quick look at the ground truth.
+# Loads one camera's annotations and prints how many frames, people and rows there are,
+# and the range of floor positions. Run: python scripts/check_annotations.py --cam C1
+# ============================================================================
 """Print summary statistics for WILDTRACK annotations on one camera.
 
 Inputs:  data/Wildtrack_dataset annotations for --cam (default C1).
@@ -19,12 +24,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import DATA_ROOT, load_annotations, normalize_cam_id
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cam", default="C1", help="Camera id (default C1)")
     return parser.parse_args()
 
 
+# Loads the annotations and prints the frame, person and floor-position summaries.
+# Returns: nothing; prints to the terminal.
 def main() -> None:
     """Load annotations and print frame, identity, and ground-plane ranges."""
     args = _parse_args()

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_tracking.py: runs the trackers.
+# Runs ByteTrack and DeepSORT on every detection CSV of one camera and saves
+# results/tracks/tracks_<cam>_<model>_<tracker>.csv (4 files: 2 detectors x 2 trackers).
+# ============================================================================
 """Run every tracker on every detection CSV of one camera.
 
 Reads results/detections/det_<cam>_<model>.csv and writes
@@ -39,6 +44,8 @@ from src.tracking import (
 MAX_LOST_SECONDS = 2.0
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -51,6 +58,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Loads each detection file, runs each tracker frame by frame, checks and saves the
+# tracks.
+# Returns: nothing.
 def main() -> None:
     args = parse_args()
     cam_id = normalize_cam_id(args.cam)

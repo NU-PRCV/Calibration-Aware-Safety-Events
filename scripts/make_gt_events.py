@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# make_gt_events.py: builds the answer key.
+# Runs the zone, dwell and proximity rules on the true positions and saves them as
+# outputs/gt_events_<cam>.csv. Also builds a no-hysteresis version to show how much
+# flicker hysteresis removes, and saves timeline plots. The demo and every experiment
+# need this file.
+# ============================================================================
 """Build ground-truth zone, dwell, and proximity events for one camera.
 
 Inputs:  configs/events.yaml (C1) or configs/events_<cam>.yaml; visible annotations.
@@ -49,6 +56,8 @@ EVENT_COLORS = {
 TOO_MANY_PROXIMITY = 40
 
 
+# Loads the true positions this camera can see.
+# Returns: a tracks table.
 def visible_tracks(cam_id: str) -> pd.DataFrame:
     """Load annotations and keep positions this camera can see."""
     annotations = load_annotations(resolve_dataset_root(DATA_ROOT), cam_id)
@@ -56,6 +65,8 @@ def visible_tracks(cam_id: str) -> pd.DataFrame:
     return visible.copy()
 
 
+# Runs all three alarm rules and stacks the results.
+# Returns: one events table.
 def collect_events(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     """Run zone, dwell, and proximity detection and stack the results.
 
@@ -72,6 +83,8 @@ def collect_events(tracks: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     )
 
 
+# Counts how many different people appear in a set of alarms.
+# Returns: the count.
 def _people_involved(events: pd.DataFrame) -> int:
     """Count distinct people in one event type."""
     if events.empty:
@@ -82,6 +95,8 @@ def _people_involved(events: pd.DataFrame) -> int:
     return int(ids.nunique(dropna=True))
 
 
+# Prints the thresholds and timing settings used.
+# Returns: nothing.
 def print_config(cfg: dict, frame_dt: float) -> None:
     """Print the thresholds and timing values used for detection."""
     print(f"camera: {cfg['camera']}")
@@ -95,6 +110,8 @@ def print_config(cfg: dict, frame_dt: float) -> None:
     print(f"dwell_seconds: {cfg['dwell_seconds']}")
 
 
+# Prints the number of alarms, their durations and the people involved, per type.
+# Returns: nothing.
 def print_event_summary(events: pd.DataFrame, cfg: dict) -> None:
     """Print counts, durations, and the people involved in each event type."""
     print("\nEvents with hysteresis")
@@ -123,6 +140,8 @@ def print_event_summary(events: pd.DataFrame, cfg: dict) -> None:
         print(f"    distinct people: {_people_involved(subset)}")
 
 
+# Prints alarm counts with and without hysteresis and their ratio.
+# Returns: nothing.
 def print_comparison(with_hysteresis: pd.DataFrame, without_hysteresis: pd.DataFrame) -> None:
     """Print event counts with and without hysteresis, and their ratio."""
     print("\nevent type        with hysteresis  without hysteresis  ratio (without/with)")
@@ -142,6 +161,8 @@ def print_comparison(with_hysteresis: pd.DataFrame, without_hysteresis: pd.DataF
         print(f"{event_type:<16}  {with_count:>15}  {without_count:>18}  {ratio:>20}")
 
 
+# Draws one bar per alarm over time, coloured by type, and saves it.
+# Returns: nothing.
 def save_timeline(events: pd.DataFrame, path: Path, title: str) -> None:
     """Draw one horizontal bar per event, colored by event type."""
     if events.empty:
@@ -182,6 +203,8 @@ def save_timeline(events: pd.DataFrame, path: Path, title: str) -> None:
     plt.close(fig)
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -192,6 +215,9 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Builds the answer key with and without hysteresis, prints summaries and saves the CSVs
+# and timelines.
+# Returns: nothing.
 def main() -> None:
     """Detect ground-truth events with and without hysteresis."""
     args = _parse_args()

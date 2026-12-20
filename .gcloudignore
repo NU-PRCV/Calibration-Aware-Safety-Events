@@ -1,0 +1,20 @@
+# gcloud builds submit uses this file (not .dockerignore) to decide what to upload.
+*
+!Dockerfile
+!.dockerignore
+!requirements-app.txt
+!app/
+!app/**
+!src/
+!src/**
+!configs/
+!configs/**
+!outputs/
+!outputs/gt_events_C1.csv
+!outputs/gt_events_C6.csv
+!results/
+!results/tracks/
+!results/tracks/**
+!deploy_data/
+!deploy_data/**
+**/__pycache__/

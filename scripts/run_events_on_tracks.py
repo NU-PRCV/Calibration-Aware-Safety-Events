@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# ============================================================================
+# run_events_on_tracks.py: alarms from real detector + tracker outputs.
+# With perfect calibration (true H*), it runs the alarms on each tracker's output and
+# scores them against the answer key, both with identity and anonymously. Also runs the
+# oracle (true boxes) for comparison. Proximity is scored on an inner area where labels
+# are reliable.
+# ============================================================================
 """Run zone / dwell / proximity detection on tracks under perfect calibration.
 
 Uses H* for foot projection. Zone and dwell score against gt_events_<cam>.csv.
@@ -51,6 +58,8 @@ EVENT_TRACK_COLUMNS = ["time_sec", "person_id", "X_m", "Y_m"]
 LATE_DELAY_S = 2.0
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -73,6 +82,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Keeps rows whose floor position is inside the annotated area shrunk by margin_m.
+# Returns: the filtered table.
 def filter_inner_area(
     tracks: pd.DataFrame, margin_m: float = DEFAULT_BOUNDARY_MARGIN_M
 ) -> pd.DataFrame:
@@ -85,6 +96,8 @@ def filter_inner_area(
     return tracks.loc[keep].reset_index(drop=True)
 
 
+# Runs zone, dwell and proximity on a tracks table.
+# Returns: one events table.
 def detect_events_on_positions(
     tracks: pd.DataFrame,
     cfg: dict[str, Any],
@@ -110,6 +123,8 @@ def detect_events_on_positions(
     )
 
 
+# Links tracks to people (idmap) and puts their foot points on the floor with H*.
+# Returns: (positions table, rows dropped).
 def positions_from_tracks(
     tracks: pd.DataFrame,
     idmap: pd.DataFrame,
@@ -123,6 +138,8 @@ def positions_from_tracks(
     return on_ground.loc[:, EVENT_TRACK_COLUMNS].copy(), dropped
 
 
+# Oracle: treats the true boxes as tracks and puts their bottoms on the floor with H*.
+# Returns: a positions table.
 def positions_from_gt_boxes(annotations: pd.DataFrame, cam_id: str) -> pd.DataFrame:
     """Treat visible ground-truth boxes as tracks and project their bottoms with H*."""
     visible = annotations.loc[annotations["visible"]].copy()
@@ -147,12 +164,16 @@ def positions_from_gt_boxes(annotations: pd.DataFrame, cam_id: str) -> pd.DataFr
     return on_ground.loc[:, EVENT_TRACK_COLUMNS].copy()
 
 
+# The true positions, already in meters (no boxes involved).
+# Returns: a positions table.
 def positions_from_gt_world(annotations: pd.DataFrame) -> pd.DataFrame:
     """Visible annotated positions, already in meters (no box projection)."""
     visible = annotations.loc[annotations["visible"], EVENT_TRACK_COLUMNS]
     return visible.copy().reset_index(drop=True)
 
 
+# Builds the proximity answer key limited to the inner area.
+# Returns: an events table.
 def build_proximity_gt_inner(
     positions: pd.DataFrame,
     cfg: dict[str, Any],
@@ -163,6 +184,8 @@ def build_proximity_gt_inner(
     return detect_proximity_events(inner, cfg)
 
 
+# Gets the overall F1 for one alarm type from a score table.
+# Returns: the F1.
 def _f1_all(scores: pd.DataFrame, event_type: str) -> float:
     row = scores.loc[(scores["event_type"] == event_type) & (scores["zone_id"] == "all")]
     if row.empty:
@@ -170,6 +193,8 @@ def _f1_all(scores: pd.DataFrame, event_type: str) -> float:
     return float(row["f1"].iloc[0])
 
 
+# How late matched alarms start: mean, median, and share later than the 'late' limit.
+# Returns: a dict.
 def _delay_stats(matches: pd.DataFrame, event_type: str) -> dict[str, float]:
     """Mean, median, and share of matched start delays above LATE_DELAY_S."""
     if matches.empty:
@@ -193,6 +218,8 @@ def _delay_stats(matches: pd.DataFrame, event_type: str) -> dict[str, float]:
     }
 
 
+# Splits predicted and answer-key alarms into zone/dwell and proximity parts.
+# Returns: four tables.
 def _split_gt_pred(
     pred_events: pd.DataFrame,
     gt_zone_dwell: pd.DataFrame,
@@ -204,6 +231,8 @@ def _split_gt_pred(
     return gt_zone_dwell_only, pred_zone_dwell, gt_proximity, pred_proximity
 
 
+# Joins the zone/dwell and proximity scores into one table.
+# Returns: (scores, matches).
 def _combine_type_scores(
     scores_zd: pd.DataFrame,
     matches_zd: pd.DataFrame,
@@ -231,6 +260,9 @@ def _combine_type_scores(
     return scores, matches
 
 
+# Identity scoring of one model's alarms: zone and dwell vs the full answer key,
+# proximity vs the inner one.
+# Returns: a dict of scores.
 def score_model_events(
     pred_events: pd.DataFrame,
     gt_zone_dwell: pd.DataFrame,
@@ -265,6 +297,8 @@ def score_model_events(
     return out
 
 
+# Anonymous scoring of one model's alarms (right time and place, whoever it was).
+# Returns: a dict of scores.
 def score_model_events_anonymous(
     pred_events: pd.DataFrame,
     gt_zone_dwell: pd.DataFrame,
@@ -297,6 +331,8 @@ def score_model_events_anonymous(
     return out
 
 
+# Loads the track-to-person link file for one model.
+# Returns: the idmap table.
 def _load_idmap(tracks_dir: Path, cam_id: str, model: str) -> pd.DataFrame:
     path = tracks_dir / f"idmap_{cam_id}_{model}.csv"
     if not path.is_file():
@@ -304,6 +340,9 @@ def _load_idmap(tracks_dir: Path, cam_id: str, model: str) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
+# Runs and scores the alarms for every model and the oracle, and saves the results
+# table.
+# Returns: nothing.
 def main() -> None:
     args = parse_args()
     cam_id = normalize_cam_id(args.cam)

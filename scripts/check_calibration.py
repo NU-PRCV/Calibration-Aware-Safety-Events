@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_calibration.py: prints one camera's calibration.
+# Shows K (lens), R and t (rotation and position), both homographies (floor -> image and
+# image -> floor) and where the camera is.
+# ============================================================================
 """Print intrinsics, extrinsics, and ground-plane homographies for one camera.
 
 Inputs:  calibrations under data/Wildtrack_dataset for --cam (default C1).
@@ -22,17 +27,23 @@ from src.data import DATA_ROOT, normalize_cam_id
 from src.geometry import ground_homography, invert_homography, load_camera_calibration
 
 
+# Prints a named array neatly.
+# Returns: nothing.
 def _print_array(name: str, values: np.ndarray) -> None:
     print(f"{name}  shape {tuple(values.shape)}")
     print(np.array2string(values, precision=6, suppress_small=True))
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cam", default="C1", help="Camera id (default C1)")
     return parser.parse_args()
 
 
+# Loads one camera and prints K, R, t, H*, its inverse and the camera position.
+# Returns: nothing; prints to the terminal.
 def main() -> None:
     """Load one camera and print K, R, t, both homographies, and the camera center."""
     args = _parse_args()

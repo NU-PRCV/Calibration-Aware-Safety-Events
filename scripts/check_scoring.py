@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# ============================================================================
+# check_scoring.py: tests the scoring code.
+# Scores the answer key against a copy of itself. Every F1 must be exactly 1; if not,
+# the scoring code has a bug.
+# ============================================================================
 """Score ground-truth events against themselves. Every F1 must be 1.
 
 Inputs:  configs/events.yaml (or events_<cam>.yaml) and outputs/gt_events_<cam>.csv
@@ -24,6 +29,8 @@ from src.evaluation import frame_dt_from_config, score_events
 from src.events import event_config_path, load_event_config
 
 
+# Prints the score table (undefined values shown as nan).
+# Returns: nothing.
 def _print_scores(scores: pd.DataFrame) -> None:
     """Print the score table with undefined rates shown as nan."""
     display = scores.copy()
@@ -34,12 +41,16 @@ def _print_scores(scores: pd.DataFrame) -> None:
     print(display.to_string(index=False))
 
 
+# Reads the command-line options (e.g. --cam C1).
+# Returns: the options as an argparse Namespace.
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cam", default="C1", help="Camera id (default C1)")
     return parser.parse_args()
 
 
+# Loads the saved answer key, scores it against itself and prints the result.
+# Returns: nothing.
 def main() -> None:
     """Score the saved ground-truth events against a copy of themselves."""
     args = _parse_args()

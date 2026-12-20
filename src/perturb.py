@@ -1,3 +1,9 @@
+# ============================================================================
+# perturb.py: the calibration-noise experiments.
+# It chooses the calibration points (layouts), adds sloppy clicks, builds the estimated
+# homography, re-places every true person through it, runs the alarms and scores them.
+# run_trial is one complete experiment run.
+# ============================================================================
 """Calibration noise experiments."""
 
 from __future__ import annotations
@@ -49,6 +55,9 @@ _MIN_DEPTH_M = 0.05
 WorldLayout = Callable[[str, np.ndarray, np.ndarray, np.ndarray, int, int], np.ndarray]
 
 
+# Makes evenly spaced grid lines across the floor area (e.g. every 0.5 m), used for the
+# rectangle search.
+# Returns: an array of line positions in meters.
 def _ground_edges(origin: float, cell_count: int, step_m: float) -> np.ndarray:
     """Grid lines from the ground origin through the far edge, spaced by step_m."""
     step_cells = int(round(step_m / CELL_SIZE_M))
@@ -58,6 +67,9 @@ def _ground_edges(origin: float, cell_count: int, step_m: float) -> np.ndarray:
     return origin + CELL_SIZE_M * indices
 
 
+# Works out how far in front of the camera each floor point is. Positive means in front,
+# negative means behind.
+# Returns: one depth per point.
 def _camera_depth(R: np.ndarray, t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     """Camera-frame Z for ground points. Positive is in front of the camera."""
     world = np.column_stack([xy, np.zeros(len(xy))])
@@ -66,6 +78,8 @@ def _camera_depth(R: np.ndarray, t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     ]
 
 
+# Lists the four corners of a floor rectangle.
+# Returns: a (4, 2) array of (X, Y) corners.
 def _corners(xmin: float, xmax: float, ymin: float, ymax: float) -> np.ndarray:
     """Four corners of an axis-aligned ground rectangle, shape (4, 2)."""
     return np.array(
@@ -74,6 +88,9 @@ def _corners(xmin: float, xmax: float, ymin: float, ymax: float) -> np.ndarray:
     )
 
 
+# Checks that all four corners of a rectangle are in front of the camera and land inside
+# the image (with a margin).
+# Returns: True or False.
 def _corners_inside(
     H: np.ndarray,
     R: np.ndarray,
@@ -96,6 +113,9 @@ def _corners_inside(
     )
 
 
+# Builds a summed-area table: a running total of people positions across the floor grid,
+# so the people count in any rectangle needs only four lookups.
+# Returns: the 2D table of running totals.
 def _count_prefix(points: np.ndarray) -> np.ndarray:
     """Inclusive prefix counts on the annotation grid.
 
@@ -117,6 +137,8 @@ def _count_prefix(points: np.ndarray) -> np.ndarray:
     return prefix.cumsum(axis=0).cumsum(axis=1)
 
 
+# Uses the summed-area table to count people positions inside one rectangle.
+# Returns: the count as an integer.
 def _count_rectangle(
     prefix: np.ndarray,
     xmin: float,
@@ -138,6 +160,8 @@ def _count_rectangle(
     return int(prefix[i1 + 1, j1 + 1] - prefix[i0, j1 + 1] - prefix[i1 + 1, j0] + prefix[i0, j0])
 
 
+# Loads the camera image of the earliest annotated frame (used for drawing overlays).
+# Returns: (image path, image array).
 def _first_frame(cam_id: str) -> tuple[Path, np.ndarray]:
     """Load the image that matches the earliest annotation file."""
     dataset = resolve_dataset_root(DATA_ROOT)
@@ -158,6 +182,10 @@ def _first_frame(cam_id: str) -> tuple[Path, np.ndarray]:
     return matches[0], image
 
 
+# Finds the 'wide' calibration rectangle: tries every rectangle on a 0.5 m grid, keeps
+# those the camera can fully see, picks the one covering the most people, then shrinks
+# it by 0.5 m on each side.
+# Returns: its four corners in meters, shape (4, 2).
 def _wide_world_corners(
     cam_id: str,
     H: np.ndarray,
@@ -234,6 +262,8 @@ def _wide_world_corners(
     return _corners(*chosen)
 
 
+# Same wide rectangle as above, as min/max values.
+# Returns: (xmin, xmax, ymin, ymax) in meters.
 def _wide_rectangle_bounds(
     cam_id: str,
     H: np.ndarray,
@@ -252,6 +282,8 @@ def _wide_rectangle_bounds(
     )
 
 
+# 4-point layout: the four corners of the wide rectangle.
+# Returns: the floor points, shape (4, 2).
 def _layout_n4(
     cam_id: str,
     H: np.ndarray,
@@ -264,6 +296,8 @@ def _layout_n4(
     return _wide_world_corners(cam_id, H, R, t, width, height)
 
 
+# 6-point layout: the corners plus the midpoints of the two long sides.
+# Returns: the floor points, shape (6, 2).
 def _layout_n6(
     cam_id: str,
     H: np.ndarray,
@@ -281,6 +315,8 @@ def _layout_n6(
     return np.vstack([corners, mids])
 
 
+# 8-point layout: the corners plus the midpoints of all four sides.
+# Returns: the floor points, shape (8, 2).
 def _layout_n8(
     cam_id: str,
     H: np.ndarray,
@@ -301,6 +337,8 @@ def _layout_n8(
     return np.vstack([corners, mids])
 
 
+# 12-point layout: a 3 x 4 grid across the wide rectangle.
+# Returns: the floor points, shape (12, 2).
 def _layout_n12(
     cam_id: str,
     H: np.ndarray,
@@ -327,6 +365,9 @@ LAYOUT_RECTANGLES_M: dict[str, tuple[float, float, float, float]] = {
 }
 
 
+# Makes a layout function that places 4 points at the corners of a given rectangle (used
+# for narrow, near-only, far-only).
+# Returns: that layout function.
 def _rectangle_n4(bounds: tuple[float, float, float, float]) -> WorldLayout:
     """Return a layout function that places the four corners of `bounds`."""
 
@@ -343,6 +384,8 @@ def _rectangle_n4(bounds: tuple[float, float, float, float]) -> WorldLayout:
     return layout
 
 
+# Makes a layout function that places a 3 x 4 grid inside a given rectangle.
+# Returns: that layout function.
 def _rectangle_n12(bounds: tuple[float, float, float, float]) -> WorldLayout:
     """Return a layout function that places a 3 x 4 grid spanning `bounds`."""
 
@@ -363,6 +406,9 @@ def _rectangle_n12(bounds: tuple[float, float, float, float]) -> WorldLayout:
     return layout
 
 
+# Registers the placement layouts (wide, narrow, near_only, far_only), each in a 4-point
+# and a 12-point version.
+# Returns: a dict of layout name -> layout function.
 def _build_placement_layouts() -> dict[str, WorldLayout]:
     """Register `<name>` (4 corners) and `<name>_n12` (3 x 4 grid) for each rectangle."""
     layouts: dict[str, WorldLayout] = {}
@@ -372,6 +418,9 @@ def _build_placement_layouts() -> dict[str, WorldLayout]:
     return layouts
 
 
+# Checks that every given floor point is in front of the camera and lands inside the
+# image.
+# Returns: True or False.
 def corners_project_inside_image(
     cam_id: str | int,
     world_pts: np.ndarray,
@@ -409,6 +458,9 @@ _CALIBRATION_POINT_CACHE: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] =
 _H_STAR_CACHE: dict[str, np.ndarray] = {}
 
 
+# Picks the calibration points for a layout and computes their perfect pixels with the
+# true H*. A real installer never has these perfect pixels.
+# Returns: (floor points in meters, perfect pixels).
 def choose_calibration_points(
     cam_id: str | int,
     layout: str = "wide",
@@ -440,6 +492,9 @@ def choose_calibration_points(
     return world.copy(), pixels.copy()
 
 
+# Makes sloppy clicks: moves every pixel by exactly eps_px in a random direction (the
+# random generator decides the direction).
+# Returns: the noisy pixels, same shape as the input.
 def perturb_pixels(pixels: np.ndarray, eps_px: float, rng: np.random.Generator) -> np.ndarray:
     """Move each point by exactly eps_px pixels in a uniformly random direction.
 
@@ -458,6 +513,9 @@ def perturb_pixels(pixels: np.ndarray, eps_px: float, rng: np.random.Generator) 
     return pts + offset
 
 
+# Builds the estimated homography from clicked pixels to floor points using normalized
+# DLT (least squares on all points).
+# Returns: the 3 x 3 homography (pixels -> meters).
 def estimate_H_img_to_world(pixels: np.ndarray, world_pts: np.ndarray) -> np.ndarray:
     """Estimate H_img_to_world from pixel to ground correspondences.
 
@@ -467,6 +525,8 @@ def estimate_H_img_to_world(pixels: np.ndarray, world_pts: np.ndarray) -> np.nda
     return normalized_dlt(pixels, world_pts)
 
 
+# Finds the outline (convex hull) around a set of floor points.
+# Returns: the outline corners in counter-clockwise order.
 def _convex_hull(points: np.ndarray) -> np.ndarray:
     """Return the convex hull of (N, 2) points in counter-clockwise order."""
     ordered = sorted({(float(point[0]), float(point[1])) for point in points})
@@ -494,6 +554,8 @@ def _convex_hull(points: np.ndarray) -> np.ndarray:
     return np.asarray(hull, dtype=np.float64)
 
 
+# Checks which points are inside a convex outline (edges count as inside).
+# Returns: True/False per point.
 def _points_inside_convex(points: np.ndarray, hull: np.ndarray, tol: float = 1e-9) -> np.ndarray:
     """True for points inside a counter-clockwise convex polygon, boundary included."""
     inside = np.ones(len(points), dtype=bool)
@@ -507,6 +569,9 @@ def _points_inside_convex(points: np.ndarray, hull: np.ndarray, tol: float = 1e-
     return inside
 
 
+# Notes for each zone whether it sits inside the area surrounded by the calibration
+# points (the homography is accurate inside, a guess outside).
+# Returns: nothing; it adds the flag to each zone dict.
 def mark_zones_inside_calibration_hull(
     zones: list[dict[str, Any]], calib_world: np.ndarray
 ) -> None:
@@ -522,6 +587,8 @@ def mark_zones_inside_calibration_hull(
         zone["inside_calibration_hull"] = bool(np.all(_points_inside_convex(corners, hull)))
 
 
+# Gets the true floor-to-image homography H* for one camera.
+# Returns: the 3 x 3 matrix.
 def _h_star(cam_id: str) -> np.ndarray:
     """Return the ground-truth world-to-image homography for one camera."""
     cached = _H_STAR_CACHE.get(cam_id)
@@ -533,6 +600,9 @@ def _h_star(cam_id: str) -> np.ndarray:
     return homography
 
 
+# Keeps only the ground-truth rows this camera can see, without changing the original
+# table.
+# Returns: a filtered copy of the table.
 def _visible_tracks(gt_tracks: pd.DataFrame) -> pd.DataFrame:
     """Keep positions this camera can see, without modifying the caller's table."""
     tracks = gt_tracks
@@ -541,6 +611,9 @@ def _visible_tracks(gt_tracks: pd.DataFrame) -> pd.DataFrame:
     return tracks.loc[:, ["time_sec", "person_id", "X_m", "Y_m"]].copy()
 
 
+# Runs all three alarm rules (zone, dwell, proximity) on a tracks table and stacks the
+# results.
+# Returns: one events table.
 def _detect_all(tracks: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Run zone, dwell, and proximity detection and stack the events."""
     zone_events = detect_zone_events(tracks, cfg["zones"], cfg)
@@ -549,6 +622,8 @@ def _detect_all(tracks: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     return pd.concat([zone_events, dwell_events, proximity_events], ignore_index=True)
 
 
+# Summarizes position errors in meters.
+# Returns: a dict with mean, median, 95th percentile and max.
 def _error_stats(errors: np.ndarray) -> dict[str, float]:
     """Mean, median, 95th percentile, and max of distances in meters."""
     if len(errors) == 0:
@@ -561,6 +636,8 @@ def _error_stats(errors: np.ndarray) -> dict[str, float]:
     }
 
 
+# Builds a column-name ending like 'zone' or 'dwell_near' for the flat results table.
+# Returns: that string.
 def _score_suffix(event_type: str, zone_id: str) -> str:
     """Flat key suffix: the event type, plus the zone when it is not the total."""
     if zone_id == "all":
@@ -568,6 +645,12 @@ def _score_suffix(event_type: str, zone_id: str) -> str:
     return f"{event_type}_{zone_id}"
 
 
+# One complete calibration run: choose points -> perfect pixels -> sloppy clicks ->
+# estimated homography -> true positions through H* to perfect foot pixels -> back
+# through the estimated homography -> alarms -> score against the answer key. Only
+# clicking error is introduced.
+# Returns: a dict of results (F1, precision, recall per alarm type and zone, plus
+# position error stats).
 def run_trial(
     cam_id: str | int,
     eps_px: float,
@@ -638,6 +721,8 @@ def run_trial(
     return result
 
 
+# Prints the calibration floor points and their exact pixels (a quick check).
+# Returns: nothing.
 def _print_calibration_points(
     cam_id: str, layout: str, world: np.ndarray, pixels: np.ndarray
 ) -> None:
@@ -647,6 +732,9 @@ def _print_calibration_points(
         print(f"  {index}: world ({xy[0]:.3f}, {xy[1]:.3f}) m    pixel ({uv[0]:.2f}, {uv[1]:.2f})")
 
 
+# Draws the calibration rectangle and its points on the first camera frame and saves the
+# picture.
+# Returns: nothing; writes an image file.
 def save_calibration_overlay(
     cam_id: str | int,
     world: np.ndarray,
@@ -704,6 +792,9 @@ def save_calibration_overlay(
         raise OSError(f"Could not write {output}")
 
 
+# Run this file directly to print the wide C1 calibration points and save the overlay
+# picture.
+# Returns: nothing.
 def main() -> None:
     """Print the wide C1 calibration points and save them on the first frame."""
     cam_id = "C1"
