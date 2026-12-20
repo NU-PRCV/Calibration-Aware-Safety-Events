@@ -7,9 +7,6 @@ Camera-based safety rules are written in meters ("stay 1.5 m apart", "don't ente
 Course project for PRCV (CS 5330), Northeastern University.
 Dhanya Kini Bailoor and Tejaswini Sarikonda.
 
-**Live demo:** https://safety-demo-385602882375.us-east1.run.app
-Streamlit app hosted on Google Cloud Run (Docker container). The first load can take 10–30 s while a container starts. See [Deployment](#deployment-docker--google-cloud-run).
-
 ## Quick demo (no dataset needed)
 
 ```bash
@@ -17,8 +14,6 @@ python demo.py
 ```
 
 Runs pretrained YOLO11n (no training; weights download automatically on first use) on two committed C1 frames under `demo/`, maps foot points with the true homography *H\**, applies a 1° pitch bump, and writes side-by-side camera / bird's-eye figures to `demo_output/`. For the full interactive demo (needs the WILDTRACK download), use `streamlit run app/demo.py`.
-
-The same app is also hosted online, with nothing to install: [live demo](https://safety-demo-385602882375.us-east1.run.app).
 
 ---
 
@@ -276,15 +271,9 @@ results/              detection and track CSVs, id maps, tracking summary (commi
                       and results/tracks_pose_boxfeet/
 outputs/              results and plots (gitignored)
 demo_output/          figures from demo.py (gitignored)
-app/demo.py           interactive Streamlit demo (the app deployed on Cloud Run)
-Dockerfile            container recipe for the Streamlit demo (Cloud Run, port 8080)
-requirements-app.txt  slim app-only requirements (no PyTorch / YOLO)
-.dockerignore         allow-list of files the Docker build may copy
-.gcloudignore         allow-list of files uploaded to Cloud Build
-deploy/
-  prepare_data.py     trims the dataset to cameras C1 and C6 → deploy_data/
-  DEPLOY.md           step-by-step deployment guide
-deploy_data/          trimmed C1/C6 data baked into the image (created by prepare_data.py)
+Dockerfile, requirements-app.txt, .dockerignore, .gcloudignore
+                      container setup for hosting the Streamlit demo on Google Cloud
+deploy/               prepare_data.py (trims the data to C1 and C6) and DEPLOY.md
 docs/figures/         selected plots committed for this README
 ```
 
@@ -364,165 +353,20 @@ python -m pytest
 
 A quick detection test on a few frames: `python scripts/run_detection.py --limit 20 --device mps`. DeepSORT runs on the CPU on a Mac and takes about 9 minutes per detector.
 
-## Deployment (Docker + Google Cloud Run)
+## Cloud hosting (Google Cloud)
 
-The interactive Streamlit demo (`app/demo.py`) is hosted on Google Cloud Run as a Docker container, so anyone can open it from a link without installing anything or downloading WILDTRACK.
-
-**Live URL:** https://safety-demo-385602882375.us-east1.run.app
-
-### How it works
+The interactive Streamlit demo (`app/demo.py`) is hosted on Google Cloud Platform, so it can be used in a browser without installing anything or downloading WILDTRACK.
 
 ```
-repo folder ──gcloud builds submit──▶ Cloud Build ──▶ image in Artifact Registry ──▶ Cloud Run service ──▶ public URL
-             (.gcloudignore filters     (follows the    (safety-alarms-demo/          (starts containers
-              the upload)                Dockerfile;     safety-demo:v1)               on demand, scales
-                                         .dockerignore                                 to zero when idle)
-                                         filters COPY)
+Dockerfile → Cloud Build → Artifact Registry → Cloud Run → web app
 ```
 
-| Piece | Role |
-|---|---|
-| `Dockerfile` | Recipe: Python base image, installs `requirements-app.txt`, copies `app/`, `src/`, `configs/`, `outputs/` (the two answer-key CSVs), `results/` (saved tracks) and `deploy_data/`, and starts Streamlit on port 8080. |
-| `requirements-app.txt` | App-only libraries. No PyTorch, Ultralytics or trackers, which keeps the image small and the build fast. Installed once at build time. |
-| `.gcloudignore` | Decides what is **uploaded** to Cloud Build (ignore everything, then allow the folders above). Keeps the full dataset, tests and `*.pt` weights on your machine. |
-| `.dockerignore` | Decides what the Dockerfile may **copy** during the build (same allow-list idea, one step later). |
-| `deploy/prepare_data.py` | Copies only the C1 and C6 frames, annotations and calibration into `deploy_data/`. |
-| Cloud Build | Builds the image once per version. Only needed again when you rebuild. |
-| Artifact Registry | Stores the built images (the "shelf"). |
-| Cloud Run | Serves the image at the URL. Each deployment or settings change creates a new **revision**; the URL belongs to the service and always points to the revision with traffic. |
+- **Docker** packages the app, its code, the saved tracks and a trimmed C1/C6 dataset into one image.
+- **Cloud Build** builds the image from the `Dockerfile`.
+- **Artifact Registry** stores the image.
+- **Cloud Run** runs the image as a web service and scales to zero when nobody is using it.
 
-**Why no YOLO in the cloud.** The app never runs a detector. Choosing a detector + tracker loads that combination's saved CSV from `results/tracks/` (made offline by `run_detection.py` / `run_tracking.py`). Everything the user changes live (click noise, number of points, RANSAC, camera bump, camera C1/C6) is fast geometry: re-estimate *H*, project foot points, rerun the event rules and scoring. So the image needs no weights and no GPU.
-
-**Why session affinity and a long timeout.** Streamlit runs the Python on the server and keeps a live WebSocket to the browser; every slider move and every Play frame goes over it. Session affinity keeps a visitor on the same container, and the 3600 s request timeout stops the connection being cut every 5 minutes (the default 300 s still works, but the page briefly shows "connecting").
-
-### Current configuration
-
-| Setting | Value |
-|---|---|
-| GCP project | `prcv-fall-2026` (education billing account) |
-| Region | `us-east1` (South Carolina) for everything |
-| Artifact Registry repo | `safety-alarms-demo` (format Docker, mode Standard) |
-| Image | `us-east1-docker.pkg.dev/prcv-fall-2026/safety-alarms-demo/safety-demo:v1` |
-| Cloud Run service | `safety-demo`, public (unauthenticated) access |
-| Resources | 2 GiB memory, 1 CPU, container port 8080 |
-| Scaling | min 0 instances (scales to zero, no cost when idle), max 2 |
-| Session affinity | On |
-| Request timeout | 3600 s (set from Cloud Shell; not shown on the console's Containers tab) |
-| APIs enabled | Cloud Build, Artifact Registry, Cloud Run Admin (plus Google's defaults) |
-
-The service was first created by clicking through the console; the commands below reproduce the same setup.
-
-### First-time setup (new project)
-
-1. Create a GCP project and link a billing account (Billing → Account management → My projects → Change billing). Cloud Run needs billing even on the free tier.
-2. Enable the services (or click **Enable** when the console asks):
-   ```bash
-   gcloud services enable cloudbuild.googleapis.com artifactregistry.googleapis.com run.googleapis.com
-   ```
-3. Create the image repository (names may use hyphens, not dots):
-   ```bash
-   gcloud artifacts repositories create safety-alarms-demo \
-     --repository-format=docker --location=us-east1
-   ```
-4. Optional but recommended: Billing → Budgets & alerts → a $5 budget (email warning only; it does not stop the app).
-
-### Build and deploy
-
-**1. Prepare the data** on the machine that has the full dataset at `data/Wildtrack_dataset`:
-
-```bash
-python deploy/prepare_data.py     # → deploy_data/ (C1 and C6 only)
-```
-
-**2. Get the repo into Cloud Shell.** No local gcloud install is needed: in the console, open **Cloud Shell** (terminal icon, top right), use **Upload** to send a zip of the repo (without `data/`), then:
-
-```bash
-unzip yourfile.zip -d project && cd project
-ls -a     # must show Dockerfile, .gcloudignore, .dockerignore, requirements-app.txt, deploy_data, app, src, ...
-```
-
-All folders named in the Dockerfile must sit next to it. Zips often drop the hidden `.gcloudignore`; without it the build still works but uploads far more (our first upload was 1,406 files / 328 MB).
-
-**3. Build the image** (from the folder with the Dockerfile):
-
-```bash
-gcloud builds submit --tag \
-  us-east1-docker.pkg.dev/prcv-fall-2026/safety-alarms-demo/safety-demo:v1
-```
-
-The tag reads: Artifact Registry in `us-east1` / project / repository / image name `:version`.
-
-**4. Deploy** (console: Cloud Run → Deploy container → Service → select the image; or):
-
-```bash
-gcloud run deploy safety-demo --region us-east1 \
-  --image us-east1-docker.pkg.dev/prcv-fall-2026/safety-alarms-demo/safety-demo:v1 \
-  --memory 2Gi --cpu 1 --port 8080 --timeout 3600 \
-  --session-affinity --min-instances 0 --max-instances 2 \
-  --allow-unauthenticated
-```
-
-**5. Check** the timeout and open the URL:
-
-```bash
-gcloud run services describe safety-demo --region us-east1 \
-  --format="value(spec.template.spec.timeoutSeconds)"     # → 3600
-```
-
-Once the image is built, Cloud Run never needs the uploaded folder again; it can be deleted from Cloud Shell (`rm -rf ~/project`). Keep the copy on your own machine for future builds.
-
-### Updating the app
-
-1. Change the code, rerun `deploy/prepare_data.py` if the data changed, and upload the folder again.
-2. Build with a **new tag** (`:v2`, `:v3`, …) and deploy it to the **same service**:
-   ```bash
-   gcloud builds submit --tag us-east1-docker.pkg.dev/prcv-fall-2026/safety-alarms-demo/safety-demo:v2
-   gcloud run deploy safety-demo --region us-east1 \
-     --image us-east1-docker.pkg.dev/prcv-fall-2026/safety-alarms-demo/safety-demo:v2
-   ```
-   Settings not passed are kept from the previous revision.
-3. The URL stays the same. If v2 breaks, open the service's **Revision History** and send 100% of traffic back to the previous revision.
-
-Changing only settings (memory, timeout, scaling) in the console also creates a new revision with the same image: click **View diff & redeploy** after editing, or the changes are not applied.
-
-**Save or restore the full service configuration:**
-
-```bash
-gcloud run services describe safety-demo --region us-east1 --format export > service.yaml
-gcloud run services replace service.yaml
-```
-
-The YAML holds the image address and all settings, but not the image itself; that must still exist in Artifact Registry.
-
-### Run the container locally
-
-```bash
-docker build -t safety-demo .
-docker run -p 8080:8080 safety-demo     # open http://localhost:8080
-```
-
-### Costs
-
-With scale to zero and occasional visits, Cloud Run and a few builds stay within the free tier. The only ongoing cost is image storage in Artifact Registry (usually cents per month); delete old image versions to reduce it. Check Billing → Reports (costs appear with up to a day's delay). Enabled APIs cost nothing when unused.
-
-**Taking the demo down:**
-
-```bash
-gcloud run services delete safety-demo --region us-east1
-gcloud artifacts repositories delete safety-alarms-demo --location us-east1
-```
-
-### Troubleshooting
-
-| Symptom | Cause and fix |
-|---|---|
-| Build fails with `NOT_FOUND` right after enabling Cloud Build | API not ready yet or repository missing. Check `gcloud artifacts repositories list --location=us-east1`, wait a minute, rebuild. |
-| Build cannot find a folder | The folder is not next to the Dockerfile, or `deploy_data/` was not created. |
-| Upload is hundreds of MB | `.gcloudignore` missing from the uploaded folder. |
-| Console timeout field only allows 240 s | That is the **startup probe** under Health checks; leave it. Set the request timeout with `gcloud run services update safety-demo --region us-east1 --timeout 3600` or in the service's YAML tab (`timeoutSeconds`). |
-| Console edits have no effect | Click **View diff & redeploy**. |
-| App stuck on "connecting" | Check session affinity is on and the timeout is set; then service page → Observability → Logs. |
-| Custom domain wanted | Cloud Run → Domain mappings with a subdomain you own, or use a link shortener. Avoid Firebase Hosting in front of the app: it does not handle Streamlit's WebSocket well. |
+The hosted app does not run YOLO. It loads the saved tracks from `results/tracks/` and recomputes the homography, foot points and alarms live, so no model weights or GPU are needed. Step-by-step instructions are in `deploy/DEPLOY.md`.
 
 ## Method
 
@@ -621,7 +465,7 @@ Result (C1, YOLO11x + DeepSORT, perfect calibration). An ablation keeps the pose
 - [x] More than 4 points as a mitigation
 - [x] RANSAC against a badly clicked point
 - [x] A second camera (C6) and a camera-independent guideline in meters
-- [x] Interactive Streamlit demo deployed with Docker on Google Cloud Run
+- [x] Streamlit demo hosted on Google Cloud (Docker, Cloud Build, Artifact Registry, Cloud Run)
 
 ## Third-party code and data
 
@@ -635,8 +479,6 @@ Result (C1, YOLO11x + DeepSORT, perfect calibration). An ablation keeps the pose
 | [pandas](https://pandas.pydata.org/) | Tracks, events, and sweep tables | BSD-3-Clause |
 | [Matplotlib](https://matplotlib.org/) | Experiment and report plots | PSF-based |
 | [Streamlit](https://streamlit.io/) | Interactive demo (`app/demo.py`) | Apache-2.0 |
-| [Docker](https://www.docker.com/) | Container image for the hosted demo | Apache-2.0 (Engine) |
-| [Google Cloud](https://cloud.google.com/) (Cloud Build, Artifact Registry, Cloud Run) | Building, storing and hosting the demo | Commercial service (Google Cloud terms) |
 | [WILDTRACK](https://www.epfl.ch/labs/cvlab/data/data-wildtrack/) (Chavdarova et al., CVPR 2018) | Multi-camera video, annotations, and calibrations | Dataset terms of use (EPFL CVLab); cite the paper |
 
 Weights downloaded by Ultralytics (e.g. `yolo11n.pt`) are not committed; see `.gitignore` (`*.pt`).
